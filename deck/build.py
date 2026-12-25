@@ -10,8 +10,9 @@ from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
+from captions import HOP_HEADROOM, PICTURE_HEIGHT, caption_payloads
 from validate import AUDIO, BUDGET, DECK, FRAME_BYTES, HEADER_BYTES, HEIGHT, LENGTH, RECORD, WIDTH
-from validate import load_manifest, require, validate_blob
+from validate import clip_key, load_manifest, require, validate_blob
 
 VOICES = ('Samantha', 'Yuna', 'Linh')
 RATE = AUDIO['voice_rate_wpm']
@@ -39,14 +40,18 @@ def trim_edges(pcm):
 def synthesize(language, label, path):
     subprocess.run(['say', '-v', VOICES[language], '-r', str(RATE), '-o', str(path), label],
                    check=True, timeout=30)
+    return decode_speech(path)
+
+
+def decode_speech(path):
     pcm = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-threads', '1', '-i', str(path),
                           '-ac', '1', '-ar', str(SAMPLE_RATE), '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1'],
                          check=True, capture_output=True, timeout=30).stdout
     return len(pcm), trim_edges(pcm)
 
 
-def make_speech(cards):
-    keys = list(dict.fromkeys((language, label) for card in cards for language, label in enumerate(card.speech)))
+def make_speech(cards, languages=range(len(VOICES))):
+    keys = list(dict.fromkeys((language, card.speech[language]) for card in cards for language in languages))
     print(f'Synthesizing {len(keys)} unique clips at rate {RATE}', flush=True)
     with TemporaryDirectory(dir=GENERATED) as temporary, ThreadPoolExecutor(max_workers=6) as workers:
         jobs = {key: workers.submit(synthesize, *key, Path(temporary) / f'{index}.aiff')
@@ -56,11 +61,11 @@ def make_speech(cards):
     return {key: clip for key, (_, clip) in results.items()}, untrimmed_bytes
 
 
-def planned_size(cards, speech, untrimmed_bytes):
+def planned_size(cards, speech, untrimmed_bytes, captions):
     frames = len({card.art_key for card in cards})
     pcm_bytes = sum(map(len, speech.values()))
     overhead = HEADER_BYTES + frames * FRAME_BYTES + len(speech) * LENGTH.size
-    size = overhead + pcm_bytes
+    size = overhead + pcm_bytes + sum(map(len, captions.values()))
     print(f'{frames} frames; {len(speech)} clips; {pcm_bytes:,} PCM bytes after edge trimming '
           f'({untrimmed_bytes:,} before)', flush=True)
     print(f'Packed deck: {size:,} bytes ({size / 2**20:.2f} MiB) of {BUDGET:,} bytes', flush=True)
@@ -143,7 +148,17 @@ def render_card(card, drawings):
     return frame.point(lambda pixel: 255 if pixel >= 160 else 0, mode='1').tobytes()
 
 
-def pack(cards, speech, drawings, *, header=b'MON1'):
+def picture_with_caption_space(card, drawings):
+    original = Image.frombytes('1', (WIDTH, HEIGHT), render_card(card, drawings))
+    area_height = PICTURE_HEIGHT - HOP_HEADROOM
+    picture = ImageOps.contain(original.convert('L'), (WIDTH, area_height), Image.Resampling.LANCZOS)
+    frame = Image.new('1', (WIDTH, HEIGHT), 1)
+    frame.paste(picture.point(lambda pixel: 255 if pixel >= 160 else 0, mode='1'),
+                ((WIDTH - picture.width) // 2, HOP_HEADROOM + (area_height - picture.height) // 2))
+    return frame.tobytes()
+
+
+def pack(cards, speech, drawings, *, header=b'MON1', captions=None):
     record_start = len(header)
     blob = bytearray(header + bytes(len(cards) * RECORD.size))
     frames, clips = {}, {}
@@ -152,11 +167,14 @@ def pack(cards, speech, drawings, *, header=b'MON1'):
             frames[card.art_key] = len(blob)
             blob.extend(drawings[card.art_key])
         offsets = [frames[card.art_key]]
-        for key in enumerate(card.speech):
+        for language, label in enumerate(card.speech):
+            key = clip_key(card, language, publisher_speech=header[:4] == b'MON4')
             if key not in clips:
                 clips[key] = len(blob)
                 pcm = speech[key]
                 blob.extend(LENGTH.pack(len(pcm)))
+                if captions is not None:
+                    blob.extend(captions[language, label])
                 blob.extend(pcm)
             offsets.append(clips[key])
         RECORD.pack_into(blob, record_start + index * RECORD.size, *offsets)
@@ -164,17 +182,19 @@ def pack(cards, speech, drawings, *, header=b'MON1'):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Build the local MON1 picture and speech deck.')
+    parser = argparse.ArgumentParser(description='Build the weekly picture, speech and caption deck.')
     parser.add_argument('--measure', action='store_true', help='Synthesize and measure PCM before rendering pictures.')
     args = parser.parse_args()
     cards = load_manifest()
     GENERATED.mkdir(exist_ok=True)
     drawings = render_drawings() if not args.measure else {}
-    frames = {card.art_key: render_card(card, drawings) for card in dict.fromkeys(cards)} if drawings else {}
+    frames = {} if args.measure else {card.art_key: picture_with_caption_space(card, drawings)
+                                      for card in dict.fromkeys(cards)}
+    captions = caption_payloads(cards)
     speech, untrimmed_bytes = make_speech(cards)
-    expected_size = planned_size(cards, speech, untrimmed_bytes)
+    expected_size = planned_size(cards, speech, untrimmed_bytes, captions)
     if not args.measure:
-        blob = pack(cards, speech, frames)
+        blob = pack(cards, speech, frames, header=b'MON3', captions=captions)
         require(len(blob) == expected_size, 'Packed size differs from measured size')
         validate_blob(blob, cards)
         write_deck(blob)

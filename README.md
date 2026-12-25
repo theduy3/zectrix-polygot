@@ -6,7 +6,7 @@ Each picture says the word once in English, once in Korean, and once in Vietname
 
 | Buttons | Click | Hold |
 |---|---|---|
-| Front | Hop the drawing, including during speech | Next picture |
+| Front | Wiggle the picture, including during speech | Wiggle the picture once |
 | Up | Next picture | Next topic |
 | Down | Previous picture | Previous topic |
 | Up + Down together | | Sleep or wake |
@@ -31,7 +31,7 @@ The bundle uses the approved Option 2 drawings with thicker outlines and black a
 
 ## Build Victoria’s Yomimon photo deck
 
-The Yomimon build uses all 240 companion images and the Korean and English word labels from the **YM-FC01** printed set. It follows Yomimon’s ten categories and speaks each label in Korean, English, then Vietnamese. The photos are rendered for the black-and-white NOTE4, and the eight color cards include a written color name. [Publisher and card sources](plans/korean-vocabulary-card-sources.md)
+The Yomimon build uses all 240 companion images and Yomimon’s own Korean and English word recordings from the **YM-FC01** set, followed by the Vietnamese Linh voice. While the card plays, Korean appears below the picture on the left, English in the center, and Vietnamese on the right. Each word stays visible alongside the ones that follow until the next picture. [Publisher and card sources](plans/korean-vocabulary-card-sources.md)
 
 ```sh
 uv run --with pillow==13.0.0 python deck/build_yomimon.py --photos-only
@@ -40,9 +40,21 @@ uv run --with pillow==13.0.0 python deck/build_yomimon.py --validate
 idf.py -C firmware build
 ```
 
-The photo-only command writes the card PNGs to `deck/generated/yomimon-previews/`. The first run downloads the publisher’s companion JPEGs into `deck/generated/yomimon-photos/`. The full build uses the same macOS speech tools and voices as the weekly deck and writes `deck/generated/deck.bin`.
+The photo-only command writes the card PNGs to `deck/generated/yomimon-previews/`. The full build caches the companion JPEGs and word recordings under `deck/generated/`, uses `ffmpeg` and the macOS Linh voice, and writes `deck/generated/deck.bin`. The caption renderer uses Arial Bold and Apple SD Gothic Neo by default. Set `MONICA_CAPTION_FONT` to the path of a font covering Hangul and Vietnamese if the default fonts are unavailable.
 
-The NOTE4 gives each of the ten categories a daily set. Monday and Tuesday have 35 cards each, and Wednesday through Sunday have 34 each. Every card appears on one day and retains its order within its category. The player opens on the day’s Animals set and advances through all ten categories before repeating the day. Click Up or Down to move within the current category, or hold either button to change categories. A date change applies at the next card boundary, and an unset clock opens Monday.
+The Yomimon deck follows a two-week cycle with three topics per day. It opens on the first topic and repeats a set of four or five pictures until you switch. The full smaller collections, including Colors and Food, are available on one day each. The larger collections are split across several days in the publisher’s order.
+
+| Day | Week 1 | Week 2 |
+|---|---|---|
+| Monday | Animals, Objects, Fruit & Vegetables | Fruit & Vegetables, Animals, Objects |
+| Tuesday | Body Parts, Animals, Transport | Insects, Fruit & Vegetables, Animals |
+| Wednesday | Transport, Fruit & Vegetables, Animals | Animals, Transport, Fruit & Vegetables |
+| Thursday | Nature, Objects, Transport | Colors, Fruit & Vegetables, Objects |
+| Friday | Objects, Transport, Animals | Transport, Animals, Objects |
+| Saturday | Food, Fruit & Vegetables, Objects | Jobs, Objects, Animals |
+| Sunday | Fruit & Vegetables, Transport, Objects | Animals, Objects, Fruit & Vegetables |
+
+Click Up or Down to browse pictures across the day’s sets within a topic. Hold either side button to change topics. Click or hold Front to wiggle the picture. A date change applies at the next card boundary. The cycle starts on December 28, 2026. An unset clock opens the Week 1 Monday lesson.
 
 To switch back to the original weekly rotation, rebuild with `deck/build.py` and flash that deck.
 

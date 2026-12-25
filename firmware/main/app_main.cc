@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <string_view>
@@ -135,8 +136,8 @@ private:
     std::optional<std::tm> pending_;
 };
 
-enum class JobKind { Frame, Hop, Sleep, Speech };
-struct Job { JobKind kind; Draw draw; };
+enum class JobKind { Frame, Hop, Sleep, Speech, Caption };
+struct Job { JobKind kind; Draw draw; Language language = Language::English; };
 struct Result { Job job; Millis finished; bool success; };
 
 class App {
@@ -153,7 +154,8 @@ private:
     bool Hop(const uint8_t* frame);
     bool FrameQueued() const;
     void Report(Job job, bool success);
-    void Restore(const uint8_t* frame);
+    bool Restore(const uint8_t* frame, bool caption_visible);
+    bool ShowCaption(Draw draw, Language language);
     void MapDeck();
 
     ZectrixBoard board_;
@@ -165,7 +167,9 @@ private:
     QueueHandle_t display_jobs_ = nullptr;
     QueueHandle_t audio_jobs_ = nullptr;
     QueueHandle_t results_ = nullptr;
+    QueueHandle_t caption_results_ = nullptr;
     std::array<uint8_t, kFrameBytes> raised_{}, rest_{};
+    std::array<uint8_t, kCaptionBytes> caption_{};
     bool playing_ = false;
     bool sleeping_ = false;
 };
@@ -177,13 +181,13 @@ void App::MapDeck() {
                                        &bytes, &deck_mapping_) == ESP_OK) {
         deck_ = Deck(static_cast<const uint8_t*>(bytes), partition->size);
     }
-    if (!deck_.valid()) ESP_LOGE(kTag, "No valid MON1 or MON2 deck in the deck partition");
+    if (!deck_.valid()) ESP_LOGE(kTag, "No valid deck in the deck partition");
 }
 
 void App::Dispatch(Effects effects) {
     if (effects.draw) {
         const Job job{JobKind::Frame, *effects.draw};
-        xQueueOverwrite(display_jobs_, &job);
+        xQueueSendToBack(display_jobs_, &job, portMAX_DELAY);
     }
     if (effects.speak) {
         const Job job{JobKind::Speech, *effects.speak};
@@ -192,12 +196,12 @@ void App::Dispatch(Effects effects) {
     }
     if (effects.hop) {
         const Job job{JobKind::Hop, *effects.hop};
-        xQueueOverwrite(display_jobs_, &job);
+        xQueueSendToBack(display_jobs_, &job, portMAX_DELAY);
     }
     if (effects.sleep) {
         const Job job{JobKind::Sleep, {}};
         sleeping_ = true;
-        xQueueOverwrite(display_jobs_, &job);
+        xQueueSendToBack(display_jobs_, &job, portMAX_DELAY);
     }
 }
 
@@ -227,12 +231,26 @@ bool App::Hop(const uint8_t* frame) {
     return error == ESP_OK;
 }
 
-void App::Restore(const uint8_t* frame) {
+bool App::Restore(const uint8_t* frame, bool caption_visible) {
     zectrix_epd_power_off(display_);
-    if (frame && !FrameQueued() && Full(frame) != ESP_OK) {
-        ESP_LOGE(kTag, "Could not restore the last good frame");
-        zectrix_epd_power_off(display_);
+    if (!frame || FrameQueued()) return false;
+    if (caption_visible) {
+        std::copy_n(frame, kFrameBytes - kCaptionBytes, rest_.begin());
+        std::copy(caption_.begin(), caption_.end(), rest_.end() - kCaptionBytes);
+        frame = rest_.data();
     }
+    if (Full(frame) == ESP_OK) return true;
+    ESP_LOGE(kTag, "Could not restore the last good frame");
+    zectrix_epd_power_off(display_);
+    return false;
+}
+
+bool App::ShowCaption(Draw draw, Language language) {
+    const Job job{JobKind::Caption, draw, language};
+    bool success = false;
+    xQueueSendToFront(display_jobs_, &job, portMAX_DELAY);
+    xQueueReceive(caption_results_, &success, portMAX_DELAY);
+    return success;
 }
 
 void App::Report(Job job, bool success) {
@@ -243,6 +261,7 @@ void App::Report(Job job, bool success) {
 void App::DisplayLoop() {
     const uint8_t* baseline = nullptr;
     unsigned baseline_id = 0;
+    bool caption_visible = false;
     Job job{};
     for (;;) {
         if (xQueueReceive(display_jobs_, &job, portMAX_DELAY) != pdTRUE) continue;
@@ -256,16 +275,28 @@ void App::DisplayLoop() {
                 if (success) {
                     baseline = frame;
                     baseline_id = job.draw.id;
+                    caption_.fill(0xff);
+                    caption_visible = false;
                 } else {
                     ESP_LOGE(kTag, "Card %u full refresh: %s", deck_.shape().Index(job.draw.card), esp_err_to_name(error));
-                    if (frame) Restore(baseline);
+                    if (frame) Restore(baseline, caption_visible);
                 }
                 break;
             }
             case JobKind::Hop:
                 success = job.draw.id != baseline_id || Hop(baseline);
-                if (!success) Restore(baseline);
+                if (!success) Restore(baseline, caption_visible);
                 break;
+            case JobKind::Caption: {
+                if (job.draw.id == baseline_id && deck_.DrawCaption(job.draw.card, job.language, caption_.data())) {
+                    const zectrix_epd_rect_t area{0, kHeight - kCaptionHeight, kWidth, kCaptionHeight};
+                    success = zectrix_epd_refresh_partial_1bpp(display_, &area, caption_.data(), caption_.size()) == ESP_OK;
+                    if (!success) success = Restore(baseline, true);
+                    caption_visible = success;
+                }
+                xQueueSend(caption_results_, &success, portMAX_DELAY);
+                continue;
+            }
             case JobKind::Sleep: {
                 const auto draw = Full(kSleepScreen);
                 const auto power = zectrix_epd_power_off(display_);
@@ -291,7 +322,12 @@ void App::AudioLoop() {
     for (;;) {
         if (xQueueReceive(audio_jobs_, &job, portMAX_DELAY) != pdTRUE) continue;
         ESP_LOGI(kTag, "Card %u speech started", deck_.shape().Index(job.draw.card));
-        const bool success = Speak(board_, deck_, job.draw.card);
+        struct CaptionRequest { App& app; Draw draw; } request{*this, job.draw};
+        const auto show = [](void* context, Language language) {
+            const auto& request = *static_cast<CaptionRequest*>(context);
+            return request.app.ShowCaption(request.draw, language);
+        };
+        const bool success = Speak(board_, deck_, job.draw.card, show, &request);
         Report(job, success);
         ESP_LOGI(kTag, "Card %u speech %s", deck_.shape().Index(job.draw.card), success ? "drained" : "failed");
     }
@@ -305,10 +341,11 @@ void App::Run() {
     zectrix_epd_config_t display_config{};
     zectrix_epd_get_default_config(&display_config);
     ESP_ERROR_CHECK(zectrix_epd_new(&display_config, &display_));
-    display_jobs_ = xQueueCreate(1, sizeof(Job));
+    display_jobs_ = xQueueCreate(2, sizeof(Job));
     audio_jobs_ = xQueueCreate(1, sizeof(Job));
     results_ = xQueueCreate(8, sizeof(Result));
-    ESP_ERROR_CHECK(display_jobs_ && audio_jobs_ && results_ ? ESP_OK : ESP_ERR_NO_MEM);
+    caption_results_ = xQueueCreate(1, sizeof(bool));
+    ESP_ERROR_CHECK(display_jobs_ && audio_jobs_ && results_ && caption_results_ ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(xTaskCreate(DisplayEntry, "monica_display", 6144, this, 4, nullptr) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(xTaskCreate(AudioEntry, "monica_audio", 6144, this, 6, nullptr) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 
@@ -333,6 +370,8 @@ void App::Run() {
                     break;
                 case JobKind::Hop:
                     player_.HopFinished(id, result.success);
+                    break;
+                case JobKind::Caption:
                     break;
                 case JobKind::Speech:
                     playing_ = false;

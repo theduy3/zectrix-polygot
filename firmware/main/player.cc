@@ -11,10 +11,28 @@ constexpr Millis kNavigationHold = 900;
 constexpr Millis kCardWindow = 10000;
 constexpr Millis kAfterSpeech = 1500;
 
-// Count the positions assigned to this weekday by a Monday-first rotation.
-unsigned SlotsOnDay(unsigned end, unsigned weekday) {
-    return (end + kWeekdays - 1 - weekday) / kWeekdays;
-}
+// Category values match the publisher order in the MON2 header.
+enum CatalogTopic { Animals, Insects, Objects, Transport, Jobs, Food, Fruit, Nature, Body, Colors };
+struct Lesson {
+    CatalogTopic topic;
+    unsigned count;
+};
+constexpr Lesson kLessons[kCatalogDays][kDailyCatalogTopics] = {
+    {{Animals, 5},    {Objects, 4},   {Fruit, 5}},      // Week 1 Monday
+    {{Body, 16},      {Animals, 5},   {Transport, 4}},
+    {{Transport, 5},  {Fruit, 5},     {Animals, 5}},
+    {{Nature, 10},    {Objects, 4},   {Transport, 4}},
+    {{Objects, 4},    {Transport, 4}, {Animals, 5}},
+    {{Food, 12},      {Fruit, 5},     {Objects, 4}},
+    {{Fruit, 5},      {Transport, 4}, {Objects, 4}},
+    {{Fruit, 4},      {Animals, 5},   {Objects, 4}},    // Week 2 Monday
+    {{Insects, 16},   {Fruit, 4},     {Animals, 5}},
+    {{Animals, 5},    {Transport, 4}, {Fruit, 4}},
+    {{Colors, 8},     {Fruit, 4},     {Objects, 4}},
+    {{Transport, 5},  {Animals, 5},   {Objects, 4}},
+    {{Jobs, 18},      {Objects, 4},   {Animals, 5}},
+    {{Animals, 5},    {Objects, 4},   {Fruit, 4}},
+};
 }  // namespace
 
 Date Date::FromYmd(int year, int month, int day) {
@@ -26,35 +44,44 @@ Date Date::FromYmd(int year, int month, int day) {
     for (int i = 0; i < month - 1; ++i) days += days_per_month[i];
     Date date;
     date.key_ = year * 10000 + month * 100 + day;
-    date.weekday_ = (days + 5) % kWeekdays;
+    // December 28, 2026 is the first Monday of the two-week cycle.
+    date.catalog_day_ = (days + 12) % kCatalogDays;
     return date;
 }
 
-unsigned DeckShape::CatalogStart(unsigned topic) {
-    unsigned start = 0;
-    for (unsigned previous = 0; previous < topic; ++previous) start += kCatalogSizes[previous];
-    return start;
+unsigned DeckShape::CardCount(unsigned day, unsigned topic) const {
+    return catalog_ ? kLessons[day][topic].count : kCards;
 }
 
-unsigned DeckShape::CardCount(unsigned weekday, unsigned topic) const {
-    if (!catalog_) return kCards;
-    const auto start = CatalogStart(topic);
-    return SlotsOnDay(start + TopicSize(topic), weekday) - SlotsOnDay(start, weekday);
+CardSet DeckShape::SetFor(Card card) const {
+    const auto count = CardCount(card.day, card.topic);
+    constexpr unsigned max_cards = 5;
+    const auto sets = (count + max_cards - 1) / max_cards;
+    // Balance the sets so the last one doesn't get left with just one or two pictures.
+    const auto short_size = count / sets;
+    const auto longer_sets = count % sets;
+    unsigned end = 0;
+    for (unsigned set = 0; ; ++set) {
+        const auto begin = end;
+        end += short_size + (set < longer_sets);
+        if (card.card < end) return {begin, end};
+    }
 }
 
 bool DeckShape::Contains(Card card) const {
-    return card.weekday < kWeekdays && card.topic < TopicCount() &&
-        card.card < CardCount(card.weekday, card.topic);
+    return card.day < DayCount() && card.topic < TopicCount() &&
+        card.card < CardCount(card.day, card.topic);
 }
 
 unsigned DeckShape::Index(Card card) const {
     if (!catalog_) return card.Index();
-    // Records stay in publisher order. Each weekday gets a consecutive slice within the topic.
-    const auto start = CatalogStart(card.topic);
-    const auto end = start + TopicSize(card.topic);
-    unsigned index = start + card.card;
-    for (unsigned day = 0; day < card.weekday; ++day) {
-        index += SlotsOnDay(end, day) - SlotsOnDay(start, day);
+    const auto category = kLessons[card.day][card.topic].topic;
+    unsigned index = card.card;
+    for (unsigned previous = 0; previous < category; ++previous) index += kCatalogSizes[previous];
+    for (unsigned day = 0; day < card.day; ++day) {
+        for (const auto lesson : kLessons[day]) {
+            if (lesson.topic == category) index += lesson.count;
+        }
     }
     return index;
 }
@@ -99,8 +126,8 @@ Effects Player::Start(Date date, Millis now, Buttons buttons) {
 }
 
 Card Player::Opening() const {
-    const auto weekday = day_.weekday();
-    return {weekday, shape_.IsCatalog() ? 0u : weekday, 0};
+    if (shape_.IsCatalog()) return {day_.catalog_day(), 0, 0};
+    return {day_.weekday(), day_.weekday(), 0};
 }
 
 Effects Player::Select(Card next) {
@@ -176,14 +203,13 @@ bool Player::ResolvingGesture(Buttons buttons) const {
 
 Effects Player::Navigate(unsigned button, zectrix::ButtonEvent event) {
     Card next = baseline_.value_or(current_.card);
-    const bool hold = event == zectrix::ButtonEvent::kLongPress;
-    if (hold && button != kFront) {
+    if (event == zectrix::ButtonEvent::kLongPress) {
         const auto topics = shape_.TopicCount();
         next.topic = (next.topic + (button == kUp ? 1 : topics - 1)) % topics;
         next.card = 0;
     } else {
-        const auto cards = shape_.CardCount(next.weekday, next.topic);
-        next.card = (next.card + (button == kDown ? cards - 1 : 1)) % cards;
+        const auto count = shape_.CardCount(next.day, next.topic);
+        next.card = (next.card + (button == kUp ? 1 : count - 1)) % count;
     }
     return Boundary(next);
 }
@@ -194,8 +220,11 @@ Effects Player::Sample(Millis now, Buttons buttons) {
     const bool can_hop = (can_navigate || phase_ == Phase::Speaking) && !display_failed_;
     for (unsigned i = 0; i < kButtons.size(); ++i) {
         if ((buttons & kButtons[i]) && owners_[i] == GestureOwner::Idle) {
-            owners_[i] = can_navigate ? GestureOwner::Navigation :
-                can_hop && kButtons[i] == kFront ? GestureOwner::HopOnly : GestureOwner::Suppressed;
+            if (kButtons[i] == kFront) {
+                owners_[i] = can_hop ? GestureOwner::HopOnly : GestureOwner::Suppressed;
+            } else {
+                owners_[i] = can_navigate ? GestureOwner::Navigation : GestureOwner::Suppressed;
+            }
         }
     }
 
@@ -235,9 +264,8 @@ Effects Player::Sample(Millis now, Buttons buttons) {
             owners_[i] = GestureOwner::Idle;
         }
         if (event == zectrix::ButtonEvent::kNone) continue;
-        if (button == kFront && event == zectrix::ButtonEvent::kClick) {
-            const bool fresh = owner == GestureOwner::Navigation || owner == GestureOwner::HopOnly;
-            if (can_hop && fresh && !hop_in_flight_) effects.hop = current_;
+        if (button == kFront) {
+            if (can_hop && owner == GestureOwner::HopOnly && !hop_in_flight_) effects.hop = current_;
         } else if (can_navigate && owner == GestureOwner::Navigation &&
                    pressed == (event == zectrix::ButtonEvent::kLongPress)) {
             return Navigate(button, event);
@@ -251,11 +279,8 @@ Effects Player::Sample(Millis now, Buttons buttons) {
             effects.speak = current_;
         } else if (phase_ == Phase::Viewing && now >= advance_at_) {
             Card next = current_.card;
-            ++next.card;
-            if (next.card == shape_.CardCount(next.weekday, next.topic)) {
-                next.card = 0;
-                if (shape_.IsCatalog()) next.topic = (next.topic + 1) % shape_.TopicCount();
-            }
+            const auto set = shape_.SetFor(next);
+            next.card = next.card + 1 == set.end ? set.begin : next.card + 1;
             return Boundary(next);
         }
     }

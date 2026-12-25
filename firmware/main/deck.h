@@ -9,6 +9,8 @@ namespace monica {
 
 constexpr int kWidth = 400, kHeight = 300, kStride = kWidth / 8;
 constexpr size_t kFrameBytes = kStride * kHeight;
+constexpr int kCaptionHeight = 48;
+constexpr size_t kCaptionBytes = kStride * kCaptionHeight;
 constexpr unsigned kSampleRate = 16000;
 
 enum class Language : unsigned { English, Korean, Vietnamese };
@@ -34,17 +36,21 @@ public:
     DeckShape shape() const { return shape_; }
     const uint8_t* Frame(Card card) const;
     Pcm Clip(Card card, Language language) const;
+    bool HasCaptions() const { return captions_; }
+    bool DrawCaption(Card card, Language language, uint8_t* pixels) const;
     const std::array<SpeechStep, 3>& Speech() const;
     Millis SpeechDuration(Card card) const;
 
 private:
     uint32_t Offset(Card card, unsigned field) const;
+    const uint8_t* CaptionAt(size_t offset, unsigned language) const;
     bool Contains(size_t offset, size_t bytes) const;
     const uint8_t* data_ = nullptr;
     size_t size_ = 0;
     size_t records_offset_ = 0;
     size_t header_bytes_ = 0;
     DeckShape shape_;
+    bool captions_ = false;
 };
 
 }  // namespace monica

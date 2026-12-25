@@ -148,7 +148,7 @@ bool Speaker::Silence(size_t samples) {
 
 }  // namespace
 
-bool Speak(ZectrixBoard& board, const Deck& deck, Card card) {
+bool Speak(ZectrixBoard& board, const Deck& deck, Card card, ShowCaption show_caption, void* context) {
     const std::array<Pcm, 3> clips = {deck.Clip(card, Language::English),
         deck.Clip(card, Language::Korean), deck.Clip(card, Language::Vietnamese)};
     if (std::any_of(clips.begin(), clips.end(), [](Pcm clip) { return !clip.data; })) return false;
@@ -156,6 +156,7 @@ bool Speak(ZectrixBoard& board, const Deck& deck, Card card) {
     Speaker speaker(board);
     if (!speaker.Open() || !speaker.Silence(kSpeakerLeadIn * kSampleRate / 1000)) return false;
     for (const auto step : deck.Speech()) {
+        if (deck.HasCaptions() && !show_caption(context, step.language)) return false;
         if (!speaker.Write(clips[static_cast<unsigned>(step.language)]) ||
             !speaker.Silence(step.pause_ms * kSampleRate / 1000)) return false;
     }

@@ -90,7 +90,8 @@ void Navigation() {
     rig.Release(7500);
     rig.Visible(7650);
     rig.player.Drained(rig.draw.id, 7800, true);
-    rig.Next(rig.Hold(7900, kFront, 450), {0, 0, 1});
+    const auto held = rig.Hold(7900, kFront, 450);
+    CHECK(held.hop == rig.draw && !held.draw && !held.speak && !held.sleep);
 }
 
 void Rollover() {
@@ -162,6 +163,11 @@ void RapidHop() {
     CHECK(first.hop == rig.draw && !first.draw && !first.speak);
     CHECK(rig.Click(400, kFront).empty());
     CHECK(rig.Click(600, kFront).empty());
+    rig.player.HopFinished(rig.draw.id, true);
+    const auto held = rig.Hold(900, kFront, 450);
+    CHECK(held.hop == rig.draw && !held.draw && !held.speak && !held.sleep);
+    CHECK(rig.player.Sample(1600, kFront).empty());
+    rig.Release(1700);
     rig.player.Drained(rig.draw.id, 17000, true);
     rig.player.HopFinished(rig.draw.id, true);
     CHECK(rig.Click(17100, kFront).hop == rig.draw);
@@ -176,7 +182,7 @@ void Suppression() {
     rig.Visible();
     CHECK(rig.Click(200, kUp).empty());
     CHECK(rig.Click(400, kDown).empty());
-    for (Buttons button : {kUp, kDown, kFront, kUp | kDown}) {
+    for (Buttons button : {kUp, kDown, kUp | kDown}) {
         Rig held;
         held.Visible();
         CHECK(held.player.Sample(800, button).empty());
@@ -208,23 +214,22 @@ void Chord() {
 }
 
 void HoldDeadline() {
-    for (Buttons button : {kUp, kDown, kFront, kUp | kDown}) {
+    for (Buttons button : {kUp, kDown, kUp | kDown}) {
         Rig rig;
         rig.Ready();
         CHECK(rig.player.Sample(10099, button).empty());
         CHECK(rig.player.Sample(10100, button).empty());
         CHECK(rig.player.Sample(10150, button).empty());
-        const auto result = rig.player.Sample(10099 + (button == kFront ? 450 : 900), button);
+        const auto result = rig.player.Sample(10999, button);
         if (button == (kUp | kDown)) CHECK(result.sleep);
-        else rig.Next(result, {0, button == kUp ? 1u : button == kDown ? 6u : 0u,
-                               button == kFront ? 1u : 0u});
+        else rig.Next(result, {0, button == kUp ? 1u : 6u, 0});
     }
     Rig rig;
     rig.Ready();
-    CHECK(rig.player.Sample(10100, kFront).empty());
-    CHECK(rig.player.Sample(10150, kFront).empty());
-    CHECK(rig.player.Sample(10200, 0).empty());
-    rig.Next(rig.player.Sample(10240, 0), {0, 0, 1});
+    CHECK(rig.player.Sample(10099, kFront).empty());
+    rig.Next(rig.player.Sample(10100, kFront), {0, 0, 1});
+    CHECK(rig.player.Sample(10549, kFront).empty());
+    rig.Release(10600);
 }
 
 void Errors() {
@@ -348,29 +353,48 @@ void Catalog() {
     const Deck deck(bytes.data(), bytes.size());
     CHECK(deck.valid());
     CHECK(deck.shape().IsCatalog());
-    CHECK(deck.shape().TopicCount() == sizes.size());
-    size_t index = 0;
-    std::array<unsigned, kWeekdays> daily_totals{};
+    const auto shape = deck.shape();
+    CHECK(shape.DayCount() == 14 && shape.TopicCount() == 3);
+    std::array<unsigned, sizes.size() + 1> boundaries{};
     for (unsigned topic = 0; topic < sizes.size(); ++topic) {
-        const auto start = index;
-        for (unsigned day = 0; day < kWeekdays; ++day) {
-            const auto count = deck.shape().CardCount(day, topic);
-            CHECK(count == sizes[topic] / kWeekdays || count == sizes[topic] / kWeekdays + 1);
+        boundaries[topic + 1] = boundaries[topic] + sizes[topic];
+    }
+    auto next_record = boundaries;
+    std::array<unsigned, sizes.size()> lesson_counts{};
+    for (unsigned day = 0; day < shape.DayCount(); ++day) {
+        unsigned previous_categories = 0;
+        for (unsigned topic = 0; topic < shape.TopicCount(); ++topic) {
+            const auto first = shape.Index({day, topic, 0});
+            CHECK(first < 240);
+            const auto category = std::upper_bound(boundaries.begin(), boundaries.end(), first) -
+                boundaries.begin() - 1;
+            CHECK(!(previous_categories & (1u << category)));
+            previous_categories |= 1u << category;
+            ++lesson_counts[category];
+            const auto count = shape.CardCount(day, topic);
             for (unsigned card = 0; card < count; ++card) {
-                CHECK(deck.Frame({day, topic, card}) == bytes.data() + header + index);
-                ++index;
+                const Card item{day, topic, card};
+                const auto index = next_record[category]++;
+                CHECK(index < boundaries[category + 1]);
+                CHECK(deck.Frame(item) == bytes.data() + header + index);
+                const auto set = shape.SetFor(item);
+                CHECK(set.begin <= card && card < set.end && set.end <= count);
+                CHECK(set.end - set.begin >= 4 && set.end - set.begin <= 5);
             }
             CHECK(!deck.Frame({day, topic, count}));
-            daily_totals[day] += count;
         }
-        CHECK(index - start == sizes[topic]);
     }
-    CHECK(index == 240);
-    CHECK(daily_totals == (std::array<unsigned, kWeekdays>{35, 35, 34, 34, 34, 34, 34}));
-    CHECK(!deck.Frame({0, 10, 0}));
-    CHECK(!deck.Frame({7, 0, 0}));
+    for (unsigned topic = 0; topic < sizes.size(); ++topic) {
+        CHECK(next_record[topic] == boundaries[topic + 1]);
+    }
+    CHECK(lesson_counts == (std::array<unsigned, sizes.size()>{10, 1, 10, 7, 1, 1, 9, 1, 1, 1}));
+    CHECK(shape.Index({1, 0, 0}) == 216); // Week 1 Tuesday begins with Body Parts.
+    CHECK(shape.Index({8, 0, 0}) == 50);  // Week 2 Tuesday begins with Insects.
+    CHECK(!deck.Frame({0, 3, 0}));
+    CHECK(!deck.Frame({14, 0, 0}));
 
-    const Card last{6, 9, 0};
+    const Card last{10, 0, 7};
+    CHECK(shape.Index(last) == 239);
     const auto en = deck.Clip(last, Language::English);
     const auto ko = deck.Clip(last, Language::Korean);
     const auto vi = deck.Clip(last, Language::Vietnamese);
@@ -400,44 +424,58 @@ void Catalog() {
 void CatalogNavigation() {
     const auto shape = DeckShape::Catalog();
     CHECK(Rig(Date{}, shape).draw.card == (Card{0, 0, 0}));
-    for (unsigned day = 0; day < kWeekdays; ++day) {
-        Rig automatic(Date::FromYmd(2026, 11, 23 + day), shape);
-        Millis now = 100;
-        for (unsigned topic = 0; topic < shape.TopicCount(); ++topic) {
-            for (unsigned card = 0; card < shape.CardCount(day, topic); ++card) {
-                CHECK(automatic.draw.card == (Card{day, topic, card}));
-                automatic.Visible(now);
-                automatic.player.Drained(automatic.draw.id, now + 100, true);
-                const auto effects = automatic.player.Sample(now + 10000, 0);
-                CHECK(effects.draw);
-                automatic.draw = *effects.draw;
-                now += 10100;
-            }
+    for (unsigned day = 0; day < shape.DayCount(); ++day) {
+        const auto date = day < 4 ? Date::FromYmd(2026, 12, 28 + day) : Date::FromYmd(2027, 1, day - 3);
+        Rig automatic(date, shape);
+        auto now = Millis{100};
+        const auto first = shape.SetFor({day, 0, 0});
+        for (unsigned card = 0; card < first.end; ++card) {
+            CHECK(automatic.draw.card == (Card{day, 0, card}));
+            automatic.Visible(now);
+            automatic.player.Drained(automatic.draw.id, now + 100, true);
+            const auto next = card + 1 == first.end ? 0u : card + 1;
+            automatic.Next(automatic.player.Sample(now + 10000, 0), {day, 0, next});
+            now += 10100;
         }
-        CHECK(automatic.draw.card == (Card{day, 0, 0}));
     }
+    CHECK(Rig(Date::FromYmd(2027, 1, 11), shape).draw.card == (Card{0, 0, 0}));
 
-    const auto tuesday = Date::FromYmd(2026, 11, 24);
-    Rig rig(tuesday, shape);
+    Rig rig(Date::FromYmd(2026, 12, 29), shape);
     rig.Ready();
-    rig.Next(rig.Hold(4100, kDown), {1, 9, 0});
-    rig.Release(5100);
-    rig.Visible(5300);
-    rig.player.Drained(rig.draw.id, 5400, true);
-    rig.Next(rig.Click(5500, kDown), {1, 9, 1});
-    rig.Visible(5800);
-    rig.player.Drained(rig.draw.id, 5900, true);
-    rig.Next(rig.Click(6000, kUp), {1, 9, 0});
-    rig.Visible(6300);
-    rig.player.ObserveDate(Date::FromYmd(2026, 11, 25));
-    CHECK(rig.player.Sample(16300, 0).empty());
-    rig.player.Drained(rig.draw.id, 16400, true);
-    rig.Next(rig.player.Sample(17900, 0), {2, 0, 0});
+    rig.Next(rig.Click(4200, kDown), {1, 0, 15});
+    auto now = Millis{4500};
+    for (unsigned index : {0u, 1u, 2u, 3u, 4u}) {
+        rig.Visible(now);
+        rig.player.Drained(rig.draw.id, now + 100, true);
+        rig.Next(rig.Click(now + 200, kUp), {1, 0, index});
+        now += 500;
+    }
+    rig.Visible(now);
+    rig.player.Drained(rig.draw.id, now + 100, true);
+    const auto held = rig.Hold(now + 200, kFront, 450);
+    CHECK(held.hop == rig.draw && !held.draw && !held.speak && !held.sleep);
+    rig.Release(now + 700);
+    rig.player.HopFinished(rig.draw.id, true);
+    rig.Next(rig.player.Sample(now + 10000, 0), {1, 0, 5});
+    now += 10100;
+    rig.Visible(now);
+    rig.player.Drained(rig.draw.id, now + 100, true);
+    rig.Next(rig.Hold(now + 200, kDown), {1, 2, 0});
+    rig.Release(now + 1200);
+    rig.Visible(now + 1300);
+    rig.player.Drained(rig.draw.id, now + 1400, true);
+    rig.Next(rig.Hold(now + 1500, kUp), {1, 0, 0});
 
-    rig.Visible(18000);
-    rig.player.Drained(rig.draw.id, 18100, true);
-    CHECK(rig.Hold(18200, kUp | kDown).sleep);
-    rig.Next(rig.player.Wake(monday), {0, 0, 0});
+    Rig rollover(Date::FromYmd(2027, 1, 3), shape);
+    rollover.Visible();
+    rollover.player.ObserveDate(Date::FromYmd(2027, 1, 4));
+    CHECK(rollover.player.Sample(10100, 0).empty());
+    rollover.player.Drained(rollover.draw.id, 10200, true);
+    rollover.Next(rollover.player.Sample(11700, 0), {7, 0, 0});
+    rollover.Visible(12000);
+    rollover.player.Drained(rollover.draw.id, 12100, true);
+    CHECK(rollover.Hold(12200, kUp | kDown).sleep);
+    rollover.Next(rollover.player.Wake(Date::FromYmd(2027, 1, 11)), {0, 0, 0});
 }
 
 void GeneratedDeck(const char* path) {
@@ -448,14 +486,34 @@ void GeneratedDeck(const char* path) {
     const Deck deck(bytes.data(), bytes.size());
     CHECK(deck.valid());
     const auto shape = deck.shape();
-    for (unsigned day = 0; day < kWeekdays; ++day) {
+    for (unsigned day = 0; day < shape.DayCount(); ++day) {
         for (unsigned topic = 0; topic < shape.TopicCount(); ++topic) {
             for (unsigned index = 0; index < shape.CardCount(day, topic); ++index) {
                 const Card card{day, topic, index};
-                CHECK(deck.Frame(card));
-                for (auto language : {Language::English, Language::Korean, Language::Vietnamese}) {
-                    const auto clip = deck.Clip(card, language);
+                const auto* frame = deck.Frame(card);
+                CHECK(frame);
+                std::array<uint8_t, kCaptionBytes> captions;
+                captions.fill(0xff);
+                if (deck.HasCaptions()) {
+                    CHECK(std::equal(captions.begin(), captions.end(), frame + kFrameBytes - kCaptionBytes));
+                    std::array<uint8_t, kFrameBytes> raised, rest;
+                    const auto area = MakeHop(frame, raised.data(), rest.data());
+                    CHECK(area.width > 0 && area.y + area.height <= kHeight - kCaptionHeight);
+                }
+                for (const auto step : deck.Speech()) {
+                    const auto clip = deck.Clip(card, step.language);
                     CHECK(clip.data && clip.samples > 0);
+                    if (!deck.HasCaptions()) continue;
+                    const auto previous = captions;
+                    CHECK(deck.DrawCaption(card, step.language, captions.data()));
+                    bool added_ink = false;
+                    for (size_t i = 0; i < captions.size(); ++i) {
+                        const auto x = i % kStride;
+                        const auto column = x < 16 ? Language::Korean : x < 34 ? Language::English : Language::Vietnamese;
+                        if (column == step.language) added_ink |= captions[i] != 0xff;
+                        else CHECK(captions[i] == previous[i]);
+                    }
+                    CHECK(added_ink);
                 }
             }
         }

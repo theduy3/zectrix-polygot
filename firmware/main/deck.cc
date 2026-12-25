@@ -4,7 +4,9 @@
 
 namespace monica {
 namespace {
-constexpr size_t kMagicBytes = 4, kWordBytes = 4, kRecordBytes = 16;
+constexpr size_t kMagicBytes = 4, kWordBytes = 4, kRecordBytes = 16, kCaptionHeaderBytes = 4;
+// Caption columns are byte aligned, in English, Korean, Vietnamese order.
+constexpr unsigned kCaptionColumns[3][2] = {{16, 34}, {0, 16}, {34, kStride}};
 constexpr std::array<SpeechStep, 3> kWeeklySpeech = {{
     {Language::English, 750}, {Language::Korean, 750}, {Language::Vietnamese, 0},
 }};
@@ -23,17 +25,20 @@ Deck::Deck(const uint8_t* data, size_t size) {
     DeckShape shape;
     size_t records_offset = kMagicBytes;
     size_t records = kWeekdays * kTopics * kCards;
-    if (std::memcmp(data, "MON2", kMagicBytes) == 0) {
+    const bool weekly_captioned = std::memcmp(data, "MON3", kMagicBytes) == 0;
+    const bool catalog_captioned = std::memcmp(data, "MON4", kMagicBytes) == 0;
+    if (catalog_captioned || std::memcmp(data, "MON2", kMagicBytes) == 0) {
         shape = DeckShape::Catalog();
-        records_offset += kWordBytes * shape.TopicCount();
+        const auto& sizes = DeckShape::kCatalogSizes;
+        records_offset += kWordBytes * sizes.size();
         if (size < records_offset) return;
         records = 0;
-        for (unsigned topic = 0; topic < shape.TopicCount(); ++topic) {
+        for (size_t topic = 0; topic < sizes.size(); ++topic) {
             const auto count = Read32(data + kMagicBytes + kWordBytes * topic);
-            if (count != shape.TopicSize(topic)) return;
+            if (count != sizes[topic]) return;
             records += count;
         }
-    } else if (std::memcmp(data, "MON1", kMagicBytes) != 0) {
+    } else if (!weekly_captioned && std::memcmp(data, "MON1", kMagicBytes) != 0) {
         return;
     }
 
@@ -44,6 +49,7 @@ Deck::Deck(const uint8_t* data, size_t size) {
     records_offset_ = records_offset;
     header_bytes_ = header_bytes;
     shape_ = shape;
+    captions_ = weekly_captioned || catalog_captioned;
 }
 
 bool Deck::Contains(size_t offset, size_t bytes) const {
@@ -66,11 +72,42 @@ Pcm Deck::Clip(Card card, Language language) const {
     const size_t offset = Offset(card, field + 1);
     if (!Contains(offset, kWordBytes)) return {};
     const uint32_t length = Read32(data_ + offset);
-    if (!length || !Contains(offset + kWordBytes, length)) return {};
-    const auto* payload = data_ + offset + kWordBytes;
+    size_t payload_offset = offset + kWordBytes;
+    if (captions_) {
+        const auto* caption = CaptionAt(payload_offset, field);
+        if (!caption) return {};
+        payload_offset += kCaptionHeaderBytes + caption[2] * caption[3];
+    }
+    if (!length || !Contains(payload_offset, length)) return {};
+    const auto* payload = data_ + payload_offset;
     if (shape_.IsCatalog()) return {payload, length, Pcm::Encoding::MuLaw};
     if (length % 2) return {};
     return {payload, length / 2};
+}
+
+const uint8_t* Deck::CaptionAt(size_t offset, unsigned language) const {
+    if (!Contains(offset, kCaptionHeaderBytes)) return nullptr;
+    const auto* geometry = data_ + offset;
+    const unsigned left = geometry[0], top = geometry[1], width = geometry[2], height = geometry[3];
+    const auto& column = kCaptionColumns[language];
+    if (!width || !height || left < column[0] || left + width > column[1] || top + height > kCaptionHeight ||
+        !Contains(offset + kCaptionHeaderBytes, width * height)) return nullptr;
+    return geometry;
+}
+
+bool Deck::DrawCaption(Card card, Language language, uint8_t* pixels) const {
+    const auto field = static_cast<unsigned>(language);
+    if (!captions_ || field >= 3) return false;
+    const auto offset = Offset(card, field + 1);
+    if (!Contains(offset, kWordBytes)) return false;
+    const auto* geometry = CaptionAt(offset + kWordBytes, field);
+    if (!geometry) return false;
+    const unsigned left = geometry[0], top = geometry[1], width = geometry[2], height = geometry[3];
+    const auto* source = geometry + kCaptionHeaderBytes;
+    for (unsigned row = 0; row < height; ++row) {
+        std::memcpy(pixels + (top + row) * kStride + left, source + row * width, width);
+    }
+    return true;
 }
 
 const std::array<SpeechStep, 3>& Deck::Speech() const {

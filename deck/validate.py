@@ -24,6 +24,10 @@ LENGTH = struct.Struct('<I')
 SLOTS = 196
 HEADER_BYTES = 4 + SLOTS * RECORD.size
 WIDTH, HEIGHT = 400, 300
+CAPTION_HEIGHT = 48
+CAPTION_HEADER_BYTES = 4
+# Byte-aligned column bounds in English, Korean, Vietnamese order.
+CAPTION_COLUMNS = ((16, 34), (0, 16), (34, 50))
 FRAME_BYTES = WIDTH * HEIGHT // 8
 BUDGET = 0xE00000
 
@@ -83,13 +87,19 @@ def load_manifest(path=DECK / 'manifest.json'):
     return cards
 
 
+def clip_key(card, language, *, publisher_speech=False):
+    return language, card.word if publisher_speech and language < 2 else card.speech[language]
+
+
 def validate_blob(blob, cards, *, category_sizes=()):
+    publisher_speech = blob[:4] == b'MON4'
+    captioned = blob[:4] in (b'MON3', b'MON4')
     if category_sizes:
-        header = b'MON2' + struct.pack(f'<{len(category_sizes)}I', *category_sizes)
+        header = (b'MON4' if captioned else b'MON2') + struct.pack(f'<{len(category_sizes)}I', *category_sizes)
         slots = sum(category_sizes)
         sample_bytes, silence = 1, (0x7f, 0xff)
     else:
-        header = b'MON1'
+        header = b'MON3' if captioned else b'MON1'
         slots = SLOTS
         sample_bytes, silence = 2, (0,)
     header_bytes = len(header) + slots * RECORD.size
@@ -116,16 +126,27 @@ def validate_blob(blob, cards, *, category_sizes=()):
             require(any(pixels) and pixels != b'\xff' * FRAME_BYTES, f'Slot {index}: blank frame')
         register(frames, card.art_key, frame, FRAME_BYTES)
         for language, (offset, label) in enumerate(zip(speech, card.speech)):
-            key = language, label
+            key = clip_key(card, language, publisher_speech=publisher_speech)
             require(header_bytes <= offset <= len(blob) - LENGTH.size, f'Slot {index}: clip out of bounds')
             size = LENGTH.unpack_from(blob, offset)[0]
-            require(size > 0 and size % sample_bytes == 0 and offset + LENGTH.size + size <= len(blob),
+            audio_at = offset + LENGTH.size
+            if captioned:
+                pixels_at = audio_at + CAPTION_HEADER_BYTES
+                require(pixels_at <= len(blob), f'Slot {index}: truncated caption header')
+                left, top, width, height = blob[audio_at:pixels_at]
+                start, end = CAPTION_COLUMNS[language]
+                require(width and height and start <= left and left + width <= end and top + height <= CAPTION_HEIGHT,
+                        f'Slot {index}: invalid caption bounds')
+                audio_at = pixels_at + width * height
+                require(audio_at <= len(blob) and any(byte != 0xff for byte in blob[pixels_at:audio_at]),
+                        f'Slot {index}: invalid caption pixels')
+            require(size > 0 and size % sample_bytes == 0 and audio_at + size <= len(blob),
                     f'Slot {index}: invalid clip byte length {size}')
             if key not in clips:
-                pcm = memoryview(blob)[offset + LENGTH.size:offset + LENGTH.size + size]
+                pcm = memoryview(blob)[audio_at:audio_at + size]
                 require(any(byte not in silence for byte in pcm), f'Slot {index}: silent clip for {label}')
                 durations[language].append(size / (sample_bytes * AUDIO['sample_rate_hz']))
-            register(clips, key, offset, LENGTH.size + size)
+            register(clips, key, offset, audio_at + size - offset)
 
     end = header_bytes
     for start, stop in sorted(ranges.items()):

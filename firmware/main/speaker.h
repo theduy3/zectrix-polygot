@@ -10,6 +10,7 @@ inline constexpr Millis kSpeakerWarmup = 40;
 inline constexpr Millis kSpeakerLeadIn = 320;
 inline constexpr Millis kSpeakerDrain = 150;
 
-bool Speak(ZectrixBoard& board, const Deck& deck, Card card);
+using ShowCaption = bool (*)(void* context, Language language);
+bool Speak(ZectrixBoard& board, const Deck& deck, Card card, ShowCaption show_caption, void* context);
 
 }  // namespace monica

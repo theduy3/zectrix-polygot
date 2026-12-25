@@ -12,30 +12,36 @@ using Millis = int64_t;
 using Buttons = unsigned;
 constexpr Buttons kUp = 1, kDown = 2, kFront = 4;
 constexpr unsigned kWeekdays = 7, kTopics = 7, kCards = 4;
+constexpr unsigned kCatalogDays = 2 * kWeekdays, kDailyCatalogTopics = 3;
 constexpr Millis kDebounce = 40, kChordHold = 900;
 
 class Date {
 public:
     static Date FromYmd(int year, int month, int day);
-    unsigned weekday() const { return weekday_; }
+    unsigned weekday() const { return catalog_day_ % kWeekdays; }
+    unsigned catalog_day() const { return catalog_day_; }
     bool valid() const { return key_ != 0; }
     bool operator!=(Date other) const { return key_ != other.key_; }
 
 private:
     unsigned key_ = 0;
-    unsigned weekday_ = 0;
+    unsigned catalog_day_ = 0;
 };
 
 struct Card {
-    unsigned weekday;
+    unsigned day;
     unsigned topic;
     unsigned card;
 
-    bool valid() const { return weekday < kWeekdays && topic < kTopics && card < kCards; }
-    unsigned Index() const { return (weekday * kTopics + topic) * kCards + card; }
+    unsigned Index() const { return (day * kTopics + topic) * kCards + card; }
     bool operator==(Card other) const {
-        return weekday == other.weekday && topic == other.topic && card == other.card;
+        return day == other.day && topic == other.topic && card == other.card;
     }
+};
+
+struct CardSet {
+    unsigned begin;
+    unsigned end;
 };
 
 class DeckShape {
@@ -43,17 +49,18 @@ public:
     DeckShape() = default;
     static DeckShape Catalog() { return DeckShape(true); }
 
+    static constexpr std::array<unsigned, 10> kCatalogSizes = {50, 16, 40, 30, 18, 12, 40, 10, 16, 8};
+
     bool IsCatalog() const { return catalog_; }
-    unsigned TopicCount() const { return catalog_ ? kCatalogSizes.size() : kTopics; }
-    unsigned TopicSize(unsigned topic) const { return catalog_ ? kCatalogSizes[topic] : kCards; }
-    unsigned CardCount(unsigned weekday, unsigned topic) const;
+    unsigned DayCount() const { return catalog_ ? kCatalogDays : kWeekdays; }
+    unsigned TopicCount() const { return catalog_ ? kDailyCatalogTopics : kTopics; }
+    unsigned CardCount(unsigned day, unsigned topic) const;
+    CardSet SetFor(Card card) const;
     bool Contains(Card card) const;
     unsigned Index(Card card) const;
 
 private:
     explicit DeckShape(bool catalog) : catalog_(catalog) {}
-    static unsigned CatalogStart(unsigned topic);
-    static constexpr std::array<unsigned, 10> kCatalogSizes = {50, 16, 40, 30, 18, 12, 40, 10, 16, 8};
     bool catalog_ = false;
 };
 
