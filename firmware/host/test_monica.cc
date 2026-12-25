@@ -22,7 +22,8 @@ struct Rig {
     Player player;
     Draw draw;
 
-    explicit Rig(Date date = monday) : draw(*player.Start(date).draw) {}
+    explicit Rig(Date date = monday, DeckShape shape = {})
+        : player(shape), draw(*player.Start(date).draw) {}
 
     void Visible(Millis now = 100) {
         player.Drawn(draw.id, now, true, 10000);
@@ -317,6 +318,128 @@ void DeckAsset() {
     CHECK(!Deck(bytes.data(), bytes.size()).valid());
 }
 
+void Catalog() {
+    constexpr std::array<unsigned, 10> sizes = {50, 16, 40, 30, 18, 12, 40, 10, 16, 8};
+    constexpr size_t records_offset = 44;
+    constexpr size_t header = records_offset + 240 * 16;
+    constexpr size_t english = header + 239 + kFrameBytes;
+    constexpr size_t korean = english + 4 + 3;
+    constexpr size_t vietnamese = korean + 4 + 16;
+    std::vector<uint8_t> bytes(vietnamese + 4 + 1);
+    std::copy_n("MON2", 4, bytes.begin());
+    for (size_t topic = 0; topic < sizes.size(); ++topic) Put32(bytes, 4 + topic * 4, sizes[topic]);
+    for (size_t index = 0; index < 240; ++index) {
+        const size_t record = records_offset + index * 16;
+        Put32(bytes, record, header + index);
+        Put32(bytes, record + 4, english);
+        Put32(bytes, record + 8, korean);
+        Put32(bytes, record + 12, vietnamese);
+    }
+    Put32(bytes, english, 3);
+    Put32(bytes, korean, 16);
+    Put32(bytes, vietnamese, 1);
+    bytes[english + 4] = 0xff;
+    bytes[english + 5] = 0x7f;
+    bytes[english + 6] = 0xfe;
+    bytes[korean + 4] = 0x00;
+    bytes[korean + 5] = 0x80;
+    bytes[vietnamese + 4] = 0x7e;
+
+    const Deck deck(bytes.data(), bytes.size());
+    CHECK(deck.valid());
+    CHECK(deck.shape().IsCatalog());
+    CHECK(deck.shape().TopicCount() == sizes.size());
+    size_t index = 0;
+    std::array<unsigned, kWeekdays> daily_totals{};
+    for (unsigned topic = 0; topic < sizes.size(); ++topic) {
+        const auto start = index;
+        for (unsigned day = 0; day < kWeekdays; ++day) {
+            const auto count = deck.shape().CardCount(day, topic);
+            CHECK(count == sizes[topic] / kWeekdays || count == sizes[topic] / kWeekdays + 1);
+            for (unsigned card = 0; card < count; ++card) {
+                CHECK(deck.Frame({day, topic, card}) == bytes.data() + header + index);
+                ++index;
+            }
+            CHECK(!deck.Frame({day, topic, count}));
+            daily_totals[day] += count;
+        }
+        CHECK(index - start == sizes[topic]);
+    }
+    CHECK(index == 240);
+    CHECK(daily_totals == (std::array<unsigned, kWeekdays>{35, 35, 34, 34, 34, 34, 34}));
+    CHECK(!deck.Frame({0, 10, 0}));
+    CHECK(!deck.Frame({7, 0, 0}));
+
+    const Card last{6, 9, 0};
+    const auto en = deck.Clip(last, Language::English);
+    const auto ko = deck.Clip(last, Language::Korean);
+    const auto vi = deck.Clip(last, Language::Vietnamese);
+    CHECK(en.data && en.samples == 3);
+    CHECK(en.Sample(0) == 0 && en.Sample(1) == 0 && en.Sample(2) == 8);
+    CHECK(ko.data && ko.samples == 16 && ko.Sample(0) == -32124 && ko.Sample(1) == 32124);
+    CHECK(vi.data && vi.samples == 1 && vi.Sample(0) == -8);
+    CHECK(deck.SpeechDuration(last) == 1502);
+    CHECK(deck.Speech()[0].language == Language::Korean);
+    CHECK(deck.Speech()[1].language == Language::English);
+    CHECK(deck.Speech()[2].language == Language::Vietnamese);
+
+    CHECK(!Deck(bytes.data(), 3).valid());
+    CHECK(!Deck(bytes.data(), records_offset - 1).valid());
+    CHECK(!Deck(bytes.data(), header - 1).valid());
+    CHECK(!Deck(bytes.data(), bytes.size() - 1).Clip(last, Language::Vietnamese).data);
+    Put32(bytes, records_offset, header - 1);
+    CHECK(!deck.Frame({0, 0, 0}));
+    Put32(bytes, vietnamese, UINT32_MAX);
+    CHECK(!deck.Clip(last, Language::Vietnamese).data);
+    // Keep the total fixed while changing two category boundaries.
+    Put32(bytes, 4, sizes[0] - 1);
+    Put32(bytes, 8, sizes[1] + 1);
+    CHECK(!Deck(bytes.data(), bytes.size()).valid());
+}
+
+void CatalogNavigation() {
+    const auto shape = DeckShape::Catalog();
+    CHECK(Rig(Date{}, shape).draw.card == (Card{0, 0, 0}));
+    for (unsigned day = 0; day < kWeekdays; ++day) {
+        Rig automatic(Date::FromYmd(2026, 11, 23 + day), shape);
+        Millis now = 100;
+        for (unsigned topic = 0; topic < shape.TopicCount(); ++topic) {
+            for (unsigned card = 0; card < shape.CardCount(day, topic); ++card) {
+                CHECK(automatic.draw.card == (Card{day, topic, card}));
+                automatic.Visible(now);
+                automatic.player.Drained(automatic.draw.id, now + 100, true);
+                const auto effects = automatic.player.Sample(now + 10000, 0);
+                CHECK(effects.draw);
+                automatic.draw = *effects.draw;
+                now += 10100;
+            }
+        }
+        CHECK(automatic.draw.card == (Card{day, 0, 0}));
+    }
+
+    const auto tuesday = Date::FromYmd(2026, 11, 24);
+    Rig rig(tuesday, shape);
+    rig.Ready();
+    rig.Next(rig.Hold(4100, kDown), {1, 9, 0});
+    rig.Release(5100);
+    rig.Visible(5300);
+    rig.player.Drained(rig.draw.id, 5400, true);
+    rig.Next(rig.Click(5500, kDown), {1, 9, 1});
+    rig.Visible(5800);
+    rig.player.Drained(rig.draw.id, 5900, true);
+    rig.Next(rig.Click(6000, kUp), {1, 9, 0});
+    rig.Visible(6300);
+    rig.player.ObserveDate(Date::FromYmd(2026, 11, 25));
+    CHECK(rig.player.Sample(16300, 0).empty());
+    rig.player.Drained(rig.draw.id, 16400, true);
+    rig.Next(rig.player.Sample(17900, 0), {2, 0, 0});
+
+    rig.Visible(18000);
+    rig.player.Drained(rig.draw.id, 18100, true);
+    CHECK(rig.Hold(18200, kUp | kDown).sleep);
+    rig.Next(rig.player.Wake(monday), {0, 0, 0});
+}
+
 void GeneratedDeck(const char* path) {
     std::ifstream input(path, std::ios::binary);
     CHECK(input.is_open());
@@ -324,9 +447,10 @@ void GeneratedDeck(const char* path) {
     const std::vector<uint8_t> bytes(std::istreambuf_iterator<char>{input}, end);
     const Deck deck(bytes.data(), bytes.size());
     CHECK(deck.valid());
+    const auto shape = deck.shape();
     for (unsigned day = 0; day < kWeekdays; ++day) {
-        for (unsigned topic = 0; topic < kTopics; ++topic) {
-            for (unsigned index = 0; index < kCards; ++index) {
+        for (unsigned topic = 0; topic < shape.TopicCount(); ++topic) {
+            for (unsigned index = 0; index < shape.CardCount(day, topic); ++index) {
                 const Card card{day, topic, index};
                 CHECK(deck.Frame(card));
                 for (auto language : {Language::English, Language::Korean, Language::Vietnamese}) {
@@ -380,10 +504,14 @@ void ClockSetup() {
 void Speech() {
     constexpr std::array<Language, 3> order = {Language::English, Language::Korean, Language::Vietnamese};
     constexpr std::array<Millis, 3> pauses = {750, 750, 0};
-    CHECK(kSpeech.size() == order.size());
+    const std::array<uint8_t, 3140> bytes = {'M', 'O', 'N', '1'};
+    const Deck deck(bytes.data(), bytes.size());
+    CHECK(deck.valid());
+    const auto& speech = deck.Speech();
+    CHECK(speech.size() == order.size());
     for (size_t step = 0; step < order.size(); ++step) {
-        CHECK(kSpeech[step].language == order[step]);
-        CHECK(kSpeech[step].pause_ms == pauses[step]);
+        CHECK(speech[step].language == order[step]);
+        CHECK(speech[step].pause_ms == pauses[step]);
     }
 }
 
@@ -413,6 +541,7 @@ int main(int argc, char** argv) {
         {"short-card", ShortCard}, {"centered-speech", CenteredSpeech}, {"long-card", LongCard}, {"rapid-hop", RapidHop},
         {"suppression", Suppression}, {"chord", Chord}, {"hold-deadline", HoldDeadline},
         {"errors", Errors}, {"wake", Wake}, {"deck", DeckAsset}, {"abc", Abc},
+        {"catalog", Catalog}, {"catalog-navigation", CatalogNavigation},
         {"speech", Speech}, {"hop", Hop}, {"clock", ClockSetup},
     };
     if (argc != 2) return 2;

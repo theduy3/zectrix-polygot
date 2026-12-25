@@ -11,8 +11,9 @@ constexpr Millis kNavigationHold = 900;
 constexpr Millis kCardWindow = 10000;
 constexpr Millis kAfterSpeech = 1500;
 
-Card Opening(Date date) {
-    return {date.weekday(), date.weekday(), 0};
+// Count the positions assigned to this weekday by a Monday-first rotation.
+unsigned SlotsOnDay(unsigned end, unsigned weekday) {
+    return (end + kWeekdays - 1 - weekday) / kWeekdays;
 }
 }  // namespace
 
@@ -27,6 +28,35 @@ Date Date::FromYmd(int year, int month, int day) {
     date.key_ = year * 10000 + month * 100 + day;
     date.weekday_ = (days + 5) % kWeekdays;
     return date;
+}
+
+unsigned DeckShape::CatalogStart(unsigned topic) {
+    unsigned start = 0;
+    for (unsigned previous = 0; previous < topic; ++previous) start += kCatalogSizes[previous];
+    return start;
+}
+
+unsigned DeckShape::CardCount(unsigned weekday, unsigned topic) const {
+    if (!catalog_) return kCards;
+    const auto start = CatalogStart(topic);
+    return SlotsOnDay(start + TopicSize(topic), weekday) - SlotsOnDay(start, weekday);
+}
+
+bool DeckShape::Contains(Card card) const {
+    return card.weekday < kWeekdays && card.topic < TopicCount() &&
+        card.card < CardCount(card.weekday, card.topic);
+}
+
+unsigned DeckShape::Index(Card card) const {
+    if (!catalog_) return card.Index();
+    // Records stay in publisher order. Each weekday gets a consecutive slice within the topic.
+    const auto start = CatalogStart(card.topic);
+    const auto end = start + TopicSize(card.topic);
+    unsigned index = start + card.card;
+    for (unsigned day = 0; day < card.weekday; ++day) {
+        index += SlotsOnDay(end, day) - SlotsOnDay(start, day);
+    }
+    return index;
 }
 
 bool WakeChord::Sample(Millis now, Buttons buttons) {
@@ -65,7 +95,12 @@ std::optional<Millis> WakeChord::next_check(Millis now) const {
 Effects Player::Start(Date date, Millis now, Buttons buttons) {
     day_ = observed_ = date;
     BlockButtons(now, buttons);
-    return Select(Opening(day_));
+    return Select(Opening());
+}
+
+Card Player::Opening() const {
+    const auto weekday = day_.weekday();
+    return {weekday, shape_.IsCatalog() ? 0u : weekday, 0};
 }
 
 Effects Player::Select(Card next) {
@@ -84,7 +119,7 @@ Effects Player::Select(Card next) {
 Effects Player::Boundary(Card next) {
     if (observed_ != day_) {
         day_ = observed_;
-        next = Opening(day_);
+        next = Opening();
     }
     return Select(next);
 }
@@ -143,10 +178,12 @@ Effects Player::Navigate(unsigned button, zectrix::ButtonEvent event) {
     Card next = baseline_.value_or(current_.card);
     const bool hold = event == zectrix::ButtonEvent::kLongPress;
     if (hold && button != kFront) {
-        next.topic = (next.topic + (button == kUp ? 1 : kTopics - 1)) % kTopics;
+        const auto topics = shape_.TopicCount();
+        next.topic = (next.topic + (button == kUp ? 1 : topics - 1)) % topics;
         next.card = 0;
     } else {
-        next.card = (next.card + (button == kDown ? kCards - 1 : 1)) % kCards;
+        const auto cards = shape_.CardCount(next.weekday, next.topic);
+        next.card = (next.card + (button == kDown ? cards - 1 : 1)) % cards;
     }
     return Boundary(next);
 }
@@ -213,7 +250,13 @@ Effects Player::Sample(Millis now, Buttons buttons) {
             phase_ = Phase::Speaking;
             effects.speak = current_;
         } else if (phase_ == Phase::Viewing && now >= advance_at_) {
-            return Boundary({current_.card.weekday, current_.card.topic, (current_.card.card + 1) % kCards});
+            Card next = current_.card;
+            ++next.card;
+            if (next.card == shape_.CardCount(next.weekday, next.topic)) {
+                next.card = 0;
+                if (shape_.IsCatalog()) next.topic = (next.topic + 1) % shape_.TopicCount();
+            }
+            return Boundary(next);
         }
     }
     if (effects.hop) hop_in_flight_ = true;

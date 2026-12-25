@@ -143,8 +143,9 @@ def render_card(card, drawings):
     return frame.point(lambda pixel: 255 if pixel >= 160 else 0, mode='1').tobytes()
 
 
-def pack(cards, speech, drawings):
-    blob = bytearray(b'MON1' + bytes(HEADER_BYTES - 4))
+def pack(cards, speech, drawings, *, header=b'MON1'):
+    record_start = len(header)
+    blob = bytearray(header + bytes(len(cards) * RECORD.size))
     frames, clips = {}, {}
     for index, card in enumerate(cards):
         if card.art_key not in frames:
@@ -158,7 +159,7 @@ def pack(cards, speech, drawings):
                 blob.extend(LENGTH.pack(len(pcm)))
                 blob.extend(pcm)
             offsets.append(clips[key])
-        RECORD.pack_into(blob, 4 + index * RECORD.size, *offsets)
+        RECORD.pack_into(blob, record_start + index * RECORD.size, *offsets)
     return blob
 
 
@@ -176,10 +177,14 @@ def main():
         blob = pack(cards, speech, frames)
         require(len(blob) == expected_size, 'Packed size differs from measured size')
         validate_blob(blob, cards)
-        with TemporaryDirectory(dir=GENERATED) as temporary:
-            packed = Path(temporary) / 'deck.bin'
-            packed.write_bytes(blob)
-            packed.replace(GENERATED / 'deck.bin')
+        write_deck(blob)
+
+
+def write_deck(blob):
+    with TemporaryDirectory(dir=GENERATED) as temporary:
+        packed = Path(temporary) / 'deck.bin'
+        packed.write_bytes(blob)
+        packed.replace(GENERATED / 'deck.bin')
 
 
 if __name__ == '__main__':

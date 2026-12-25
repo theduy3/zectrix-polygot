@@ -155,7 +155,7 @@ bool Speak(ZectrixBoard& board, const Deck& deck, Card card) {
 
     Speaker speaker(board);
     if (!speaker.Open() || !speaker.Silence(kSpeakerLeadIn * kSampleRate / 1000)) return false;
-    for (const auto step : kSpeech) {
+    for (const auto step : deck.Speech()) {
         if (!speaker.Write(clips[static_cast<unsigned>(step.language)]) ||
             !speaker.Silence(step.pause_ms * kSampleRate / 1000)) return false;
     }

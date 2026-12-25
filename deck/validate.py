@@ -83,9 +83,18 @@ def load_manifest(path=DECK / 'manifest.json'):
     return cards
 
 
-def validate_blob(blob, cards):
-    require(len(cards) == SLOTS, f'Expected {SLOTS} manifest slots')
-    require(len(blob) >= HEADER_BYTES and blob[:4] == b'MON1', 'Invalid MON1 header')
+def validate_blob(blob, cards, *, category_sizes=()):
+    if category_sizes:
+        header = b'MON2' + struct.pack(f'<{len(category_sizes)}I', *category_sizes)
+        slots = sum(category_sizes)
+        sample_bytes, silence = 1, (0x7f, 0xff)
+    else:
+        header = b'MON1'
+        slots = SLOTS
+        sample_bytes, silence = 2, (0,)
+    header_bytes = len(header) + slots * RECORD.size
+    require(len(cards) == slots, f'Expected {slots} manifest slots')
+    require(len(blob) >= header_bytes and blob[:len(header)] == header, 'Invalid deck header')
     frames = {}
     clips = {}
     ranges = {}
@@ -100,30 +109,30 @@ def validate_blob(blob, cards):
         ranges[offset] = offset + size
 
     for index, card in enumerate(cards):
-        frame, *speech = RECORD.unpack_from(blob, 4 + index * RECORD.size)
-        require(HEADER_BYTES <= frame <= len(blob) - FRAME_BYTES, f'Slot {index}: frame out of bounds')
+        frame, *speech = RECORD.unpack_from(blob, len(header) + index * RECORD.size)
+        require(header_bytes <= frame <= len(blob) - FRAME_BYTES, f'Slot {index}: frame out of bounds')
         if card.art_key not in frames:
             pixels = blob[frame:frame + FRAME_BYTES]
             require(any(pixels) and pixels != b'\xff' * FRAME_BYTES, f'Slot {index}: blank frame')
         register(frames, card.art_key, frame, FRAME_BYTES)
         for language, (offset, label) in enumerate(zip(speech, card.speech)):
             key = language, label
-            require(HEADER_BYTES <= offset <= len(blob) - LENGTH.size, f'Slot {index}: clip out of bounds')
+            require(header_bytes <= offset <= len(blob) - LENGTH.size, f'Slot {index}: clip out of bounds')
             size = LENGTH.unpack_from(blob, offset)[0]
-            require(size > 0 and size % 2 == 0 and offset + LENGTH.size + size <= len(blob),
-                    f'Slot {index}: invalid int16 PCM byte length {size}')
+            require(size > 0 and size % sample_bytes == 0 and offset + LENGTH.size + size <= len(blob),
+                    f'Slot {index}: invalid clip byte length {size}')
             if key not in clips:
                 pcm = memoryview(blob)[offset + LENGTH.size:offset + LENGTH.size + size]
-                require(any(pcm), f'Slot {index}: silent clip for {label}')
-                durations[language].append(size / (2 * AUDIO['sample_rate_hz']))
+                require(any(byte not in silence for byte in pcm), f'Slot {index}: silent clip for {label}')
+                durations[language].append(size / (sample_bytes * AUDIO['sample_rate_hz']))
             register(clips, key, offset, LENGTH.size + size)
 
-    end = HEADER_BYTES
+    end = header_bytes
     for start, stop in sorted(ranges.items()):
         require(start == end, f'Gap or overlap at byte {start} (expected {end})')
         end = stop
     require(end == len(blob), 'Unreferenced bytes after final asset')
-    require(len(blob) <= BUDGET, f'Raw PCM deck exceeds the 14 MiB budget by {len(blob) - BUDGET:,} bytes')
+    require(len(blob) <= BUDGET, f'Deck exceeds the 14 MiB budget by {len(blob) - BUDGET:,} bytes')
     return len(frames), len(clips), durations
 
 

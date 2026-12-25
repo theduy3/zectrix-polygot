@@ -29,6 +29,23 @@ idf.py -C firmware build
 
 The bundle uses the approved Option 2 drawings with thicker outlines and black accents. Some additional drawings use black-line [OpenMoji](https://openmoji.org/) assets from revision `2038866215b0d8217cc3f62e595ddef88edf9656`, under [CC BY-SA 4.0](deck/assets/openmoji/LICENSE.txt). Monica crops, scales, and converts those drawings to 1-bit, and adds the uppercase letter to the ABC cards.
 
+## Build Victoria’s Yomimon photo deck
+
+The Yomimon build uses all 240 companion images and the Korean and English word labels from the **YM-FC01** printed set. It follows Yomimon’s ten categories and speaks each label in Korean, English, then Vietnamese. The photos are rendered for the black-and-white NOTE4, and the eight color cards include a written color name. [Publisher and card sources](plans/korean-vocabulary-card-sources.md)
+
+```sh
+uv run --with pillow==13.0.0 python deck/build_yomimon.py --photos-only
+uv run --with pillow==13.0.0 python deck/build_yomimon.py
+uv run --with pillow==13.0.0 python deck/build_yomimon.py --validate
+idf.py -C firmware build
+```
+
+The photo-only command writes the card PNGs to `deck/generated/yomimon-previews/`. The first run downloads the publisher’s companion JPEGs into `deck/generated/yomimon-photos/`. The full build uses the same macOS speech tools and voices as the weekly deck and writes `deck/generated/deck.bin`.
+
+The NOTE4 gives each of the ten categories a daily set. Monday and Tuesday have 35 cards each, and Wednesday through Sunday have 34 each. Every card appears on one day and retains its order within its category. The player opens on the day’s Animals set and advances through all ten categories before repeating the day. Click Up or Down to move within the current category, or hold either button to change categories. A date change applies at the next card boundary, and an unset clock opens Monday.
+
+To switch back to the original weekly rotation, rebuild with `deck/build.py` and flash that deck.
+
 ## Install and set the clock
 
 On the original monochrome NOTE4, back up the existing 16 MB of flash before the first install. Substitute its USB serial device for `PORT`. The `flash` command writes the bootloader, partition table, app, and deck.

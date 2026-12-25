@@ -177,7 +177,7 @@ void App::MapDeck() {
                                        &bytes, &deck_mapping_) == ESP_OK) {
         deck_ = Deck(static_cast<const uint8_t*>(bytes), partition->size);
     }
-    if (!deck_.valid()) ESP_LOGE(kTag, "No valid MON1 deck in the deck partition");
+    if (!deck_.valid()) ESP_LOGE(kTag, "No valid MON1 or MON2 deck in the deck partition");
 }
 
 void App::Dispatch(Effects effects) {
@@ -257,7 +257,7 @@ void App::DisplayLoop() {
                     baseline = frame;
                     baseline_id = job.draw.id;
                 } else {
-                    ESP_LOGE(kTag, "Card %u full refresh: %s", job.draw.card.Index(), esp_err_to_name(error));
+                    ESP_LOGE(kTag, "Card %u full refresh: %s", deck_.shape().Index(job.draw.card), esp_err_to_name(error));
                     if (frame) Restore(baseline);
                 }
                 break;
@@ -279,7 +279,7 @@ void App::DisplayLoop() {
         const auto finished = Now();
         Report(job, success);
         if (job.kind == JobKind::Frame || job.kind == JobKind::Hop) {
-            ESP_LOGI(kTag, "Card %u %s %s in %lld ms", job.draw.card.Index(),
+            ESP_LOGI(kTag, "Card %u %s %s in %lld ms", deck_.shape().Index(job.draw.card),
                 job.kind == JobKind::Frame ? "full" : "hop", success ? "done" : "failed",
                 static_cast<long long>(finished - started));
         }
@@ -290,10 +290,10 @@ void App::AudioLoop() {
     Job job{};
     for (;;) {
         if (xQueueReceive(audio_jobs_, &job, portMAX_DELAY) != pdTRUE) continue;
-        ESP_LOGI(kTag, "Card %u speech started", job.draw.card.Index());
+        ESP_LOGI(kTag, "Card %u speech started", deck_.shape().Index(job.draw.card));
         const bool success = Speak(board_, deck_, job.draw.card);
         Report(job, success);
-        ESP_LOGI(kTag, "Card %u speech %s", job.draw.card.Index(), success ? "drained" : "failed");
+        ESP_LOGI(kTag, "Card %u speech %s", deck_.shape().Index(job.draw.card), success ? "drained" : "failed");
     }
 }
 
@@ -301,6 +301,7 @@ void App::Run() {
     ESP_ERROR_CHECK(board_.Init());
     clock_.InitConsole();
     MapDeck();
+    player_ = Player(deck_.shape());
     zectrix_epd_config_t display_config{};
     zectrix_epd_get_default_config(&display_config);
     ESP_ERROR_CHECK(zectrix_epd_new(&display_config, &display_));

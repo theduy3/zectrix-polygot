@@ -38,6 +38,25 @@ struct Card {
     }
 };
 
+class DeckShape {
+public:
+    DeckShape() = default;
+    static DeckShape Catalog() { return DeckShape(true); }
+
+    bool IsCatalog() const { return catalog_; }
+    unsigned TopicCount() const { return catalog_ ? kCatalogSizes.size() : kTopics; }
+    unsigned TopicSize(unsigned topic) const { return catalog_ ? kCatalogSizes[topic] : kCards; }
+    unsigned CardCount(unsigned weekday, unsigned topic) const;
+    bool Contains(Card card) const;
+    unsigned Index(Card card) const;
+
+private:
+    explicit DeckShape(bool catalog) : catalog_(catalog) {}
+    static unsigned CatalogStart(unsigned topic);
+    static constexpr std::array<unsigned, 10> kCatalogSizes = {50, 16, 40, 30, 18, 12, 40, 10, 16, 8};
+    bool catalog_ = false;
+};
+
 struct Draw {
     unsigned id;
     Card card;
@@ -66,6 +85,8 @@ private:
 
 class Player {
 public:
+    explicit Player(DeckShape shape = {}) : shape_(shape) {}
+
     Effects Start(Date date, Millis now = 0, Buttons buttons = 0);
     Effects Sample(Millis now, Buttons buttons);
     void Drawn(unsigned id, Millis now, bool success, Millis speech_duration);
@@ -79,12 +100,14 @@ private:
     enum class Chord { Idle, Holding, Release };
     enum class GestureOwner { Idle, Suppressed, HopOnly, Navigation };
 
+    Card Opening() const;
     Effects Select(Card next);
     Effects Boundary(Card next);
     Effects Navigate(unsigned button, zectrix::ButtonEvent event);
     void BlockButtons(Millis now, Buttons buttons);
     bool ResolvingGesture(Buttons buttons) const;
 
+    DeckShape shape_;
     Phase phase_ = Phase::Drawing;
     Chord chord_ = Chord::Idle;
     Millis chord_since_ = 0;
