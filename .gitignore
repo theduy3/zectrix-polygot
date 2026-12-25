@@ -1,0 +1,10 @@
+/backups/
+/deck/generated/
+/decisions.tsv
+/firmware/build*/
+/firmware/managed_components/
+/firmware/sdkconfig
+/firmware/sdkconfig.old
+__pycache__/
+*.pyc
+.DS_Store

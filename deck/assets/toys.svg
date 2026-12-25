@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 130">
+  <g id="xylophone">
+    <path d="M23 63h116v38H23z"/>
+    <rect x="23" y="43" width="17" height="66" rx="4"/><rect x="42" y="47" width="17" height="57" rx="4"/><rect x="61" y="52" width="17" height="50" rx="4"/><rect x="80" y="56" width="17" height="43" rx="4"/><rect x="99" y="59" width="17" height="37" rx="4"/><rect x="118" y="62" width="17" height="31" rx="4"/>
+    <path class="dots" d="M31 52h.1m19 4h.1m20 5h.1m19 4h.1m19 3h.1m19 3h.1M31 100h.1m19-5h.1m20-2h.1m19-3h.1m19-3h.1m19-3h.1"/>
+    <path d="m60 35 55-17m-31 24 46-11"/><circle cx="58" cy="36" r="7"/><circle cx="82" cy="42" r="7"/>
+  </g>
+  <g id="drum">
+    <path d="M30 57h100v45q-10 15-50 15t-50-15zM31 94q18 12 49 12t49-12M34 64l16 36 15-29 16 34 16-34 15 29 15-37"/>
+    <ellipse cx="80" cy="56" rx="51" ry="17"/><path d="m47 42 70-26M74 49l56-18"/><circle cx="47" cy="43" r="5"/><circle cx="73" cy="49" r="5"/>
+  </g>
+  <g id="bell">
+    <circle cx="80" cy="91" r="15"/><path d="M73 31v-8q7-11 14 0v8M76 28q29-4 34 24l6 23 12 14H32l12-14 6-23q4-20 26-24zM48 72h65m-54-24q4-11 17-13M25 51l-12-7m14-5-7-12m114 24 13-7m-15-5 8-12"/>
+  </g>
+  <g id="guitar">
+    <g transform="rotate(34 80 65)"><path d="M70 48q-25 4-20 20 6 11-4 18-18 24 8 34 24 11 52-1 20-10 8-31-11-10-6-20 5-16-18-20"/>
+    <path d="M74 72V19h12v53M69 18l3-13h16l3 13zM69 8h-5m6 7h-6m25-7h6m-5 7h5"/><circle cx="80" cy="80" r="12"/><path d="M69 103h22M78 18v84m5-84v84"/></g>
+  </g>
+  <g id="kite">
+    <path d="M81 15 132 54 80 98 29 54zM81 18 80 96M32 54h96m-48 42q-6 10 3 15t-1 13"/><path d="m80 106-12-6 2 13 10-5 13 1-2-12z"/>
+  </g>
+  <g id="balloon">
+    <path d="M82 96q-43-17-43-48 0-30 36-35 34-3 44 26 11 31-37 57zm-1-2 9 10H72zm1 11q15 5 3 13-7 5-2 10M52 44q2-14 13-19"/>
+  </g>
+  <g id="pinwheel">
+    <path d="M78 66 75 116h9l3-50M79 52 47 14q31-5 43 25l32-22q8 32-14 44l26 30q-31 7-43-15l-29 27Q46 79 64 63L25 61q15-25 48-14z"/>
+    <path d="M49 16 80 60l41-42M80 60l53 31m-53-31-17 42M29 61l51-1"/><circle fill="black" cx="81" cy="60" r="6"/>
+  </g>
+  <g id="jump-rope">
+    <path d="M38 75q20 24 42 16 29-11 19-36-10-25-32-20-31 7-10 29 12 12 31 10 23-2 37 15"/>
+    <rect x="18" y="69" width="13" height="38" rx="6" transform="rotate(29 24 88)"/><rect x="123" y="84" width="13" height="38" rx="6" transform="rotate(-31 130 103)"/><path d="m26 84 5 3m-9 4 5 3m100 2 6-3m-2 11 6-3"/>
+  </g>
+  <g id="bucket">
+    <path d="M34 50h92l-11 55q-35 18-70 0z"/><ellipse cx="80" cy="50" rx="47" ry="13"/><path d="M35 54q-5-32 18-41 26-7 47 1 23 9 26 40M50 62l8 33m19 8q18 1 30-4"/>
+  </g>
+  <g id="shovel">
+    <g transform="rotate(31 80 65)"><path d="M74 30h12v42H74zM65 10h30v17q-15 9-30 0zm7 5h16v8H72zM56 69h48v18q0 25-24 34-24-9-24-34zM80 74v30"/></g>
+  </g>
+  <g id="wagon">
+    <path d="M113 68l18-34 12-6m-16 9 10 1 12-10-5-6-15 9M20 59h99l-7 32H29zM30 72h80"/><circle cx="43" cy="94" r="14"/><circle cx="101" cy="94" r="14"/><path class="dots" d="M43 94h.1m58 0h.1"/>
+  </g>
+  <g id="rocking-horse">
+    <path d="M46 92l9-32 48-3 16 12-11 25H96l2-15-30 0-8 16zm68-31q15 0 22 17m-89 11 2 11m60-10-1 10M25 95q58 26 109-1m-109 1-5 7q63 31 119-1l-5-7"/>
+    <path d="m45 47 7-21 10 7 8-12 2 18 15 17-13 15-16-12-16 4q-12 3-16-8zM79 48l16-8m-13 3 7-9"/><path class="dots" d="M55 44h.1"/>
+  </g>
+  <g id="train">
+    <path d="M18 51h34v47H18zM16 47h38v11H16zM26 64h20v17H26zM52 69h67v30H52zM98 69V50h17v18M93 43h28l-4 10H97zM116 99l20-26 9 26z"/><circle cx="37" cy="99" r="13"/><circle cx="72" cy="101" r="11"/><circle cx="101" cy="101" r="11"/><path d="M92 28q-20-11-39-2 18-17 34-11"/>
+  </g>
+  <g id="truck">
+    <path d="M13 50h76v41H13zM89 62h26l22 24v12H89zM101 69h11l12 13h-23zM13 90h125v10H13zM23 58h55v24H23z"/><circle cx="41" cy="100" r="14"/><circle cx="113" cy="100" r="14"/><path class="dots" d="M41 100h.1m72 0h.1"/>
+  </g>
+  <g id="airplane">
+    <path d="M18 67 9 51l9-1 22 15 25-4-11-28h13l25 26 33-3q13-1 22 9 8 7-3 12l-45 7-22 25H64l10-23-37 1-15 10H11l9-20z"/><path d="M123 59q0 8 16 11m-93 4h8m7-1h8m8-1h8m7-1h8"/>
+  </g>
+  <g id="boat">
+    <path d="M18 81h126l-21 29H41zM42 112q12-5 23 1 11 7 21 0 12-7 23 0 11 6 21-1M81 20v60m-3-55-43 49h43zm7 12 35 37H85z"/>
+  </g>
+  <g id="doll">
+    <path d="M70 84 64 115h13l5-19 7 19h12l-8-31m-25-29L47 71l-10 2 3 9 13-3 12-9m30-14 22 15 8-1 3 9-13 2-18-10M69 54l-11 36h47L94 54z"/>
+    <circle cx="81" cy="37" r="26"/><path d="M57 34q18 1 24-17 6 12 24 17m-32 12q7 7 15 0m-30-21q-16 0-15 16l13-2m46-15q17 0 17 16l-14-1m-35 35 11 12 12-12"/><path class="dots" d="M71 36h.1m20 0h.1"/>
+  </g>
+  <g id="puppet">
+    <path d="M47 117q-14-29 1-59 12-22 28-28 6-9 14-5 11-12 18 5 26-5 36 10 13 20-19 32-13 5-29 4-12 11 0 41z"/>
+    <path d="M53 81q29-7 49-19 30-15 42-11M52 105q22-10 37-2m-33-10 10 23"/><circle cx="92" cy="33" r="10"/><circle cx="108" cy="30" r="7"/><path class="dots" d="M94 33h.1m17-3h.1m19 15h.1"/>
+  </g>
+  <g id="puzzle">
+    <path d="M34 30h20q-7-14 7-14t7 14h21v20q16-7 16 7t-16 7v23H68q7 15-7 15t-7-15H34V65q-15 7-15-7t15-8z"/><path d="M116 64l19 5-4 16q14-1 10 10-4 10-14 3l-6 20-19-5q7-11-4-14-12-4-12 9l-13-4 5-15"/>
+  </g>
+  <g id="yo-yo">
+    <path d="M81 77q10-14-2-23T85 31q11-5 1-16 14-4 17 10 0 11-15 16"/><ellipse cx="93" cy="93" rx="32" ry="25"/><ellipse cx="63" cy="93" rx="31" ry="26"/><ellipse cx="62" cy="93" rx="19" ry="15"/><circle fill="black" cx="62" cy="93" r="5"/>
+  </g>
+  <g id="crayons">
+    <g transform="rotate(25 109 65)"><path d="M99 113V42l10-21 10 21v71zM99 48h20m-20 9h20m-20 39h20m-20 8h20"/><path d="M103 68h12v16h-12z"/></g>
+    <g transform="rotate(2 80 62)"><path d="M70 110V34l10-22 10 22v76zM70 41h20m-20 10h20m-20 41h20m-20 10h20"/><path d="M75 62h10v19H75z"/></g>
+    <g transform="rotate(-23 50 68)"><path d="M40 115V46l10-22 10 22v69zM40 51h20m-20 9h20m-20 38h20m-20 10h20"/><path d="M45 69h10v19H45z"/></g>
+  </g>
+  <g id="paintbrush">
+    <g transform="rotate(34 80 65)"><path d="M74 61h12l-2 54q-4 12-8 0zM71 45h18v23H71zM71 45q-10-12 8-32 1-6 9-11-2 11 4 25 2 12-3 18zM76 38q-2-9 7-21m-11 38h16"/></g>
+  </g>
+  <g id="chalk">
+    <g transform="rotate(-31 48 74)"><path d="M37 56h22v49H37z"/><ellipse cx="48" cy="55" rx="11" ry="5"/><path d="M39 101q10-5 18 0m-15-32v23"/></g>
+    <g transform="rotate(32 80 69)"><path d="M70 29h20v70H70z"/><ellipse cx="80" cy="28" rx="10" ry="5"/><path d="M72 94q8-4 15 0m-12-53v40"/></g>
+    <path class="fine" d="M92 111q14-13 32-8l15 2m-61 9q7-4 10-2m38 7 12-7"/>
+  </g>
+  <g id="stickers">
+    <path d="M40 18h79v73l-21 21H40zM98 110V90h19M59 31l4 8 9 1-7 6 2 9-8-5-8 5 1-9-6-6 9-1zM89 38q4-9 10-4 6-5 10 2 4 8-10 17-12-8-10-15z"/><circle cx="63" cy="77" r="13"/><path d="M57 79q6 6 12 0"/><path class="dots" d="M59 73h.1m7 0h.1"/><path d="M92 65h12v13H92z"/>
+  </g>
+</svg>
