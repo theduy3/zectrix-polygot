@@ -80,12 +80,15 @@ struct Rig {
     }
 };
 
-// The first topic-0 lesson with at least six month-1 cards, or 7 when none qualifies.
+// The first lesson with at least three month-1 cards, encoded as day * 7 + topic.
+// This follows the generated curriculum instead of assuming which topic is roomy.
 unsigned RoomyLesson() {
     for (unsigned day = 0; day < kWeekdays; ++day) {
-        if (kLessonCounts[0][day][0] >= 6) return day;
+        for (unsigned topic = 0; topic < kDailyCatalogTopics; ++topic) {
+            if (kLessonCounts[0][day][topic] >= 3) return day * 7 + topic;
+        }
     }
-    return kWeekdays;
+    return kWeekdays * 7;
 }
 
 void Schedule() {
@@ -131,7 +134,7 @@ void CurriculumMonths() {
 void CurriculumShape() {
     const auto shape = DeckShape::Yomimon();
     CHECK(shape.IsYomimon());
-    CHECK(shape.DayCount() == 7 && shape.TopicCount() == 3);
+    CHECK(shape.DayCount() == 7 && shape.TopicCount() == 5);
 
     const DeckShape weekly;
     CHECK(!weekly.IsYomimon());
@@ -249,7 +252,9 @@ void AutoplayFlow() {
 
 void YomimonAutoplay() {
     const auto shape = DeckShape::Yomimon();
-    const unsigned day = RoomyLesson();
+    const unsigned lesson = RoomyLesson();
+    const unsigned day = lesson / 7;
+    const unsigned topic = lesson % 7;
     CHECK(day < kWeekdays);
     const auto date = Shifted(2026, 12, 28, static_cast<int>(day));
     const auto month2_date = Shifted(2026, 12, 28, 28 + static_cast<int>(day));
@@ -257,55 +262,55 @@ void YomimonAutoplay() {
     // In month 1 the scan covers exactly the month-1 lesson contents, then flows on.
     Rig rig(date, shape);
     Millis now = 100;
-    Card position{day, 0, 0};
-    const unsigned count1 = kLessonCounts[0][day][0];
+    Card position{day, topic, 0};
+    const unsigned count1 = kLessonCounts[0][day][topic];
     for (unsigned step = 0; step <= count1; ++step) {
         CHECK(rig.draw.card == position);
         rig.Visible(now);
         rig.player.Drained(rig.draw.id, now + 100, true);
         position = position.card + 1 == shape.CardCount(position.day, position.topic, 1)
-            ? Card{day, position.topic + 1, 0} : Card{day, position.topic, position.card + 1};
+            ? Card{day, (position.topic + 1) % shape.TopicCount(), 0} : Card{day, position.topic, position.card + 1};
         rig.Next(rig.player.Sample(now + 10000, 0), position);
         now += 10100;
     }
-    CHECK(position == (Card{day, 1, 1}));
+    CHECK(position == (Card{day, (topic + 1) % shape.TopicCount(), 1}));
 
     // In month 2 the same topic's scan includes the appended addition cards in order.
     Rig unlocked(month2_date, shape);
     CHECK(unlocked.player.Month() == 2);
     now = 100;
-    position = {day, 0, 0};
-    const unsigned count2 = count1 + kLessonCounts[1][day][0];
+    position = {day, topic, 0};
+    const unsigned count2 = count1 + kLessonCounts[1][day][topic];
     CHECK(count2 > count1);
     for (unsigned step = 0; step <= count2; ++step) {
         CHECK(unlocked.draw.card == position);
         unlocked.Visible(now);
         unlocked.player.Drained(unlocked.draw.id, now + 100, true);
         position = position.card + 1 == shape.CardCount(position.day, position.topic, 2)
-            ? Card{day, position.topic + 1, 0} : Card{day, position.topic, position.card + 1};
+            ? Card{day, (position.topic + 1) % shape.TopicCount(), 0} : Card{day, position.topic, position.card + 1};
         unlocked.Next(unlocked.player.Sample(now + 10000, 0), position);
         now += 10100;
     }
-    CHECK(position == (Card{day, 1, 1}));
+    CHECK(position == (Card{day, (topic + 1) % shape.TopicCount(), 1}));
 
     // A manual jump into the scan resumes the linear flow from that position.
     Rig jumped(date, shape);
     jumped.Ready();
-    jumped.Next(jumped.Click(4200, kUp), {day, 0, 1});
+    jumped.Next(jumped.Click(4200, kUp), {day, topic, 1});
     jumped.Visible(4400);
     jumped.player.Drained(jumped.draw.id, 4500, true);
-    jumped.Next(jumped.player.Sample(14400, 0), {day, 0, 2});
+    jumped.Next(jumped.player.Sample(14400, 0), {day, topic, 2});
 
     // The unattended scan covers every month-1 card in every topic, then loops
     // the whole day back to topic 0 rather than stopping at the day boundary.
     Rig full(date, shape);
     now = 100;
-    position = {day, 0, 0};
+    position = {day, topic, 0};
     unsigned total = 0;
-    for (unsigned topic = 0; topic < shape.TopicCount(); ++topic) {
-        total += shape.CardCount(day, topic, 1);
+    for (unsigned scan = 0; scan < shape.TopicCount(); ++scan) {
+        total += shape.CardCount(day, scan, 1);
     }
-    CHECK(total > shape.CardCount(day, 0, 1));
+    CHECK(total > shape.CardCount(day, topic, 1));
     for (unsigned step = 0; step <= total; ++step) {
         CHECK(full.draw.card == position);
         full.Visible(now);
@@ -319,13 +324,15 @@ void YomimonAutoplay() {
         full.Next(full.player.Sample(now + 10000, 0), position);
         now += 10100;
     }
-    CHECK(position == (Card{day, 0, 1}));
+    CHECK(position == (Card{day, topic, 1}));
 }
 
 void YomimonNavigation() {
     const auto shape = DeckShape::Yomimon();
-    const unsigned day = RoomyLesson();
-    const unsigned count1 = kLessonCounts[0][day][0];
+    const unsigned lesson = RoomyLesson();
+    const unsigned day = lesson / 7;
+    const unsigned topic = lesson % 7;
+    const unsigned count1 = kLessonCounts[0][day][topic];
     const auto date = Shifted(2026, 12, 28, static_cast<int>(day));
 
     // Clicks move one card at a time through the whole topic and wrap at its end.
@@ -333,30 +340,30 @@ void YomimonNavigation() {
     rig.Ready();
     Millis now = 4200;
     for (unsigned card = 1; card < count1; ++card) {
-        rig.Next(rig.Click(now, kUp), {day, 0, card});
+        rig.Next(rig.Click(now, kUp), {day, topic, card});
         rig.Visible(now + 200);
         rig.player.Drained(rig.draw.id, now + 300, true);
         now += 500;
     }
-    rig.Next(rig.Click(now, kUp), {day, 0, 0});
+    rig.Next(rig.Click(now, kUp), {day, topic, 0});
     rig.Visible(now + 200);
     rig.player.Drained(rig.draw.id, now + 300, true);
     // Down at the first card wraps to the end of the active lesson.
     Rig wrap(date, shape);
     wrap.Ready();
-    wrap.Next(wrap.Click(4200, kDown), {day, 0, count1 - 1});
+    wrap.Next(wrap.Click(4200, kDown), {day, topic, count1 - 1});
     wrap.Visible(4500);
     wrap.player.Drained(wrap.draw.id, 4600, true);
-    wrap.Next(wrap.Click(4700, kUp), {day, 0, 0});
+    wrap.Next(wrap.Click(4700, kUp), {day, topic, 0});
 
-    // Side holds cycle the day's three topics.
+    // Side holds cycle the day's topics.
     wrap.Visible(5000);
     wrap.player.Drained(wrap.draw.id, 5100, true);
-    wrap.Next(wrap.Hold(5200, kDown), {day, 2, 0});
+    wrap.Next(wrap.Hold(5200, kDown), {day, (topic + shape.TopicCount() - 1) % shape.TopicCount(), 0});
     wrap.Release(6200);
     wrap.Visible(6300);
     wrap.player.Drained(wrap.draw.id, 6450, true);
-    wrap.Next(wrap.Hold(6500, kUp), {day, 0, 0});
+    wrap.Next(wrap.Hold(6500, kUp), {day, topic, 0});
     wrap.Release(7500);
 
     // Front click and hold only wiggle the current picture.
@@ -438,6 +445,15 @@ void CenteredSpeech() {
     CHECK(asleep.sleep && !asleep.speak);
     CHECK(sleep.player.Sample(4500, 0).empty());
 
+    Rig during_speech;
+    during_speech.player.Drawn(during_speech.draw.id, 100, true, 4000);
+    CHECK(during_speech.player.Sample(3100, 0).speak == during_speech.draw);
+    CHECK(during_speech.player.Sample(3200, kUp | kDown).empty());
+    const auto interrupted = during_speech.player.Sample(4100, kUp | kDown);
+    CHECK(interrupted.sleep && !interrupted.speak);
+    during_speech.player.Drained(during_speech.draw.id, 4200, true);
+    CHECK(during_speech.player.Sample(5000, 0).empty());
+
     Rig failure;
     failure.player.Drawn(failure.draw.id, 100, true, 4000);
     CHECK(failure.Click(500, kFront).hop == failure.draw);
@@ -483,9 +499,11 @@ void Suppression() {
         held.Visible();
         CHECK(held.player.Sample(800, button).empty());
         held.player.Drained(held.draw.id, 810, true);
-        CHECK(held.player.Sample(1810, button).empty());
+        const auto still_held = held.player.Sample(1810, button);
+        if (button == (kUp | kDown)) CHECK(still_held.sleep);
+        else CHECK(still_held.empty());
         held.Release(1900);
-        held.Next(held.Click(2000, kUp), {0, 0, 1});
+        if (button != (kUp | kDown)) held.Next(held.Click(2000, kUp), {0, 0, 1});
     }
 }
 

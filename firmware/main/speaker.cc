@@ -28,8 +28,8 @@ public:
     explicit Speaker(ZectrixBoard& board) : board_(board) {}
     ~Speaker();
     bool Open();
-    bool Write(Pcm pcm);
-    bool Silence(size_t samples);
+    bool Write(Pcm pcm, SpeechCancelled cancelled, void* context);
+    bool Silence(size_t samples, SpeechCancelled cancelled, void* context);
 
 private:
     bool WriteBuffer(size_t samples);
@@ -124,8 +124,9 @@ bool Speaker::WriteBuffer(size_t samples) {
     return false;
 }
 
-bool Speaker::Write(Pcm pcm) {
+bool Speaker::Write(Pcm pcm, SpeechCancelled cancelled, void* context) {
     for (size_t offset = 0; offset < pcm.samples;) {
+        if (cancelled(context)) return false;
         const auto chunk = std::min(buffer_.size(), pcm.samples - offset);
         for (size_t i = 0; i < chunk; ++i) {
             buffer_[i] = pcm.Sample(offset + i) * 3 / 4;
@@ -136,9 +137,10 @@ bool Speaker::Write(Pcm pcm) {
     return true;
 }
 
-bool Speaker::Silence(size_t samples) {
+bool Speaker::Silence(size_t samples, SpeechCancelled cancelled, void* context) {
     buffer_.fill(0);
     while (samples) {
+        if (cancelled(context)) return false;
         const auto chunk = std::min(buffer_.size(), samples);
         if (!WriteBuffer(chunk)) return false;
         samples -= chunk;
@@ -149,20 +151,23 @@ bool Speaker::Silence(size_t samples) {
 }  // namespace
 
 bool Speak(ZectrixBoard& board, const Deck& deck, Card card, unsigned month,
-           ShowCaption show_caption, void* context) {
+           ShowCaption show_caption, SpeechCancelled cancelled, void* context) {
     const std::array<Pcm, 3> clips = {deck.Clip(card, Language::English, month),
         deck.Clip(card, Language::Korean, month), deck.Clip(card, Language::Vietnamese, month)};
     if (std::any_of(clips.begin(), clips.end(), [](Pcm clip) { return !clip.data; })) return false;
 
     Speaker speaker(board);
-    if (!speaker.Open() || !speaker.Silence(kSpeakerLeadIn * kSampleRate / 1000)) return false;
+    if (!speaker.Open() || cancelled(context) ||
+        !speaker.Silence(kSpeakerLeadIn * kSampleRate / 1000, cancelled, context)) return false;
     for (const auto step : deck.Speech()) {
+        if (cancelled(context)) return false;
         if (deck.HasCaptions() && !show_caption(context, step.language)) return false;
-        if (!speaker.Write(clips[static_cast<unsigned>(step.language)]) ||
-            !speaker.Silence(step.pause_ms * kSampleRate / 1000)) return false;
+        if (!speaker.Write(clips[static_cast<unsigned>(step.language)], cancelled, context) ||
+            !speaker.Silence(step.pause_ms * kSampleRate / 1000, cancelled, context)) return false;
     }
+    if (cancelled(context)) return false;
     // A checked write larger than the DMA ring can complete only after the last speech sample exits it.
-    return speaker.Silence(kDrainSamples);
+    return speaker.Silence(kDrainSamples, cancelled, context) && !cancelled(context);
 }
 
 }  // namespace monica

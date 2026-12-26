@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <string_view>
 
@@ -137,7 +138,7 @@ private:
 };
 
 enum class JobKind { Frame, Hop, Sleep, Speech, Caption };
-struct Job { JobKind kind; Draw draw; Language language = Language::English; unsigned month = 1; };
+struct Job { JobKind kind; Draw draw; Language language = Language::English; unsigned month = 1; unsigned generation = 0; };
 struct Result { Job job; Millis finished; bool success; };
 
 class App {
@@ -170,6 +171,7 @@ private:
     QueueHandle_t caption_results_ = nullptr;
     std::array<uint8_t, kFrameBytes> raised_{}, rest_{};
     std::array<uint8_t, kCaptionBytes> caption_{};
+    std::atomic<unsigned> speech_generation_{0};
     bool playing_ = false;
     bool sleeping_ = false;
 };
@@ -191,7 +193,8 @@ void App::Dispatch(Effects effects) {
         xQueueSendToBack(display_jobs_, &job, portMAX_DELAY);
     }
     if (effects.speak) {
-        const Job job{JobKind::Speech, *effects.speak, Language::English, month};
+        const unsigned generation = ++speech_generation_;
+        const Job job{JobKind::Speech, *effects.speak, Language::English, month, generation};
         playing_ = true;
         xQueueOverwrite(audio_jobs_, &job);
     }
@@ -200,7 +203,13 @@ void App::Dispatch(Effects effects) {
         xQueueSendToBack(display_jobs_, &job, portMAX_DELAY);
     }
     if (effects.sleep) {
+        ++speech_generation_;
+        xQueueReset(audio_jobs_);
+        // Cut the amplifier immediately; the audio task also notices the
+        // generation change at its next PCM chunk and closes the codec cleanly.
+        board_.SetAudioPower(false);
         const Job job{JobKind::Sleep, {}};
+        playing_ = false;
         sleeping_ = true;
         xQueueSendToBack(display_jobs_, &job, portMAX_DELAY);
     }
@@ -325,12 +334,17 @@ void App::AudioLoop() {
     for (;;) {
         if (xQueueReceive(audio_jobs_, &job, portMAX_DELAY) != pdTRUE) continue;
         ESP_LOGI(kTag, "Card %u speech started", deck_.shape().Index(job.draw.card, job.month));
-        struct CaptionRequest { App& app; Draw draw; unsigned month; } request{*this, job.draw, job.month};
+        struct CaptionRequest { App& app; Draw draw; unsigned month; unsigned generation; } request{
+            *this, job.draw, job.month, job.generation};
         const auto show = [](void* context, Language language) {
             const auto& request = *static_cast<CaptionRequest*>(context);
             return request.app.ShowCaption(request.draw, language, request.month);
         };
-        const bool success = Speak(board_, deck_, job.draw.card, job.month, show, &request);
+        const auto cancelled = [](void* context) {
+            const auto& request = *static_cast<CaptionRequest*>(context);
+            return request.generation != request.app.speech_generation_.load(std::memory_order_relaxed);
+        };
+        const bool success = Speak(board_, deck_, job.draw.card, job.month, show, cancelled, &request);
         Report(job, success);
         ESP_LOGI(kTag, "Card %u speech %s", deck_.shape().Index(job.draw.card, job.month),
             success ? "drained" : "failed");
@@ -379,9 +393,11 @@ void App::Run() {
                     break;
                 case JobKind::Speech:
                     playing_ = false;
-                    player_.ObserveDate(clock_.Read());
-                    clock_again = Now() + 1000;
-                    Dispatch(player_.Drained(id, result.finished, result.success));
+                    if (result.success) {
+                        player_.ObserveDate(clock_.Read());
+                        clock_again = Now() + 1000;
+                        Dispatch(player_.Drained(id, result.finished, true));
+                    }
                     break;
                 case JobKind::Sleep:
                     player_.ObserveDate(clock_.Read());

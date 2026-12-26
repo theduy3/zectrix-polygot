@@ -233,9 +233,9 @@ Effects Player::Sample(Millis now, Buttons buttons) {
     Effects effects;
     const Buttons sides = buttons & kSides;
     if (chord_ == Chord::Idle && sides == kSides) {
-        const bool fresh = can_navigate && owners_[0] == GestureOwner::Navigation &&
-            owners_[1] == GestureOwner::Navigation;
-        chord_ = fresh ? Chord::Holding : Chord::Release;
+        // Holding both sides is the power chord whenever the player is awake,
+        // including while speech is playing.
+        chord_ = Chord::Holding;
         chord_since_ = now;
     }
     if (chord_ != Chord::Idle) {
