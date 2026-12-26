@@ -137,7 +137,7 @@ private:
 };
 
 enum class JobKind { Frame, Hop, Sleep, Speech, Caption };
-struct Job { JobKind kind; Draw draw; Language language = Language::English; };
+struct Job { JobKind kind; Draw draw; Language language = Language::English; unsigned month = 1; };
 struct Result { Job job; Millis finished; bool success; };
 
 class App {
@@ -155,7 +155,7 @@ private:
     bool FrameQueued() const;
     void Report(Job job, bool success);
     bool Restore(const uint8_t* frame, bool caption_visible);
-    bool ShowCaption(Draw draw, Language language);
+    bool ShowCaption(Draw draw, Language language, unsigned month);
     void MapDeck();
 
     ZectrixBoard board_;
@@ -185,17 +185,18 @@ void App::MapDeck() {
 }
 
 void App::Dispatch(Effects effects) {
+    const auto month = player_.Month();
     if (effects.draw) {
-        const Job job{JobKind::Frame, *effects.draw};
+        const Job job{JobKind::Frame, *effects.draw, Language::English, month};
         xQueueSendToBack(display_jobs_, &job, portMAX_DELAY);
     }
     if (effects.speak) {
-        const Job job{JobKind::Speech, *effects.speak};
+        const Job job{JobKind::Speech, *effects.speak, Language::English, month};
         playing_ = true;
         xQueueOverwrite(audio_jobs_, &job);
     }
     if (effects.hop) {
-        const Job job{JobKind::Hop, *effects.hop};
+        const Job job{JobKind::Hop, *effects.hop, Language::English, month};
         xQueueSendToBack(display_jobs_, &job, portMAX_DELAY);
     }
     if (effects.sleep) {
@@ -245,8 +246,8 @@ bool App::Restore(const uint8_t* frame, bool caption_visible) {
     return false;
 }
 
-bool App::ShowCaption(Draw draw, Language language) {
-    const Job job{JobKind::Caption, draw, language};
+bool App::ShowCaption(Draw draw, Language language, unsigned month) {
+    const Job job{JobKind::Caption, draw, language, month};
     bool success = false;
     xQueueSendToFront(display_jobs_, &job, portMAX_DELAY);
     xQueueReceive(caption_results_, &success, portMAX_DELAY);
@@ -269,7 +270,7 @@ void App::DisplayLoop() {
         bool success = false;
         switch (job.kind) {
             case JobKind::Frame: {
-                const auto* frame = deck_.Frame(job.draw.card);
+                const auto* frame = deck_.Frame(job.draw.card, job.month);
                 const auto error = frame ? Full(frame) : ESP_ERR_INVALID_SIZE;
                 success = error == ESP_OK;
                 if (success) {
@@ -278,7 +279,8 @@ void App::DisplayLoop() {
                     caption_.fill(0xff);
                     caption_visible = false;
                 } else {
-                    ESP_LOGE(kTag, "Card %u full refresh: %s", deck_.shape().Index(job.draw.card), esp_err_to_name(error));
+                    ESP_LOGE(kTag, "Card %u full refresh: %s", deck_.shape().Index(job.draw.card, job.month),
+                        esp_err_to_name(error));
                     if (frame) Restore(baseline, caption_visible);
                 }
                 break;
@@ -288,7 +290,8 @@ void App::DisplayLoop() {
                 if (!success) Restore(baseline, caption_visible);
                 break;
             case JobKind::Caption: {
-                if (job.draw.id == baseline_id && deck_.DrawCaption(job.draw.card, job.language, caption_.data())) {
+                if (job.draw.id == baseline_id &&
+                    deck_.DrawCaption(job.draw.card, job.language, job.month, caption_.data())) {
                     const zectrix_epd_rect_t area{0, kHeight - kCaptionHeight, kWidth, kCaptionHeight};
                     success = zectrix_epd_refresh_partial_1bpp(display_, &area, caption_.data(), caption_.size()) == ESP_OK;
                     if (!success) success = Restore(baseline, true);
@@ -310,7 +313,7 @@ void App::DisplayLoop() {
         const auto finished = Now();
         Report(job, success);
         if (job.kind == JobKind::Frame || job.kind == JobKind::Hop) {
-            ESP_LOGI(kTag, "Card %u %s %s in %lld ms", deck_.shape().Index(job.draw.card),
+            ESP_LOGI(kTag, "Card %u %s %s in %lld ms", deck_.shape().Index(job.draw.card, job.month),
                 job.kind == JobKind::Frame ? "full" : "hop", success ? "done" : "failed",
                 static_cast<long long>(finished - started));
         }
@@ -321,15 +324,16 @@ void App::AudioLoop() {
     Job job{};
     for (;;) {
         if (xQueueReceive(audio_jobs_, &job, portMAX_DELAY) != pdTRUE) continue;
-        ESP_LOGI(kTag, "Card %u speech started", deck_.shape().Index(job.draw.card));
-        struct CaptionRequest { App& app; Draw draw; } request{*this, job.draw};
+        ESP_LOGI(kTag, "Card %u speech started", deck_.shape().Index(job.draw.card, job.month));
+        struct CaptionRequest { App& app; Draw draw; unsigned month; } request{*this, job.draw, job.month};
         const auto show = [](void* context, Language language) {
             const auto& request = *static_cast<CaptionRequest*>(context);
-            return request.app.ShowCaption(request.draw, language);
+            return request.app.ShowCaption(request.draw, language, request.month);
         };
-        const bool success = Speak(board_, deck_, job.draw.card, show, &request);
+        const bool success = Speak(board_, deck_, job.draw.card, job.month, show, &request);
         Report(job, success);
-        ESP_LOGI(kTag, "Card %u speech %s", deck_.shape().Index(job.draw.card), success ? "drained" : "failed");
+        ESP_LOGI(kTag, "Card %u speech %s", deck_.shape().Index(job.draw.card, job.month),
+            success ? "drained" : "failed");
     }
 }
 
@@ -365,7 +369,7 @@ void App::Run() {
             switch (result.job.kind) {
                 case JobKind::Frame:
                     player_.Drawn(id, result.finished, result.success,
-                        deck_.SpeechDuration(result.job.draw.card) + kSpeakerWarmup +
+                        deck_.SpeechDuration(result.job.draw.card, result.job.month) + kSpeakerWarmup +
                             kSpeakerLeadIn + kSpeakerDrain);
                     break;
                 case JobKind::Hop:

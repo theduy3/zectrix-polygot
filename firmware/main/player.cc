@@ -11,28 +11,32 @@ constexpr Millis kNavigationHold = 900;
 constexpr Millis kCardWindow = 10000;
 constexpr Millis kAfterSpeech = 1500;
 
-// Category values match the publisher order in the MON2 header.
-enum CatalogTopic { Animals, Insects, Objects, Transport, Jobs, Food, Fruit, Nature, Body, Colors };
-struct Lesson {
-    CatalogTopic topic;
-    unsigned count;
-};
-constexpr Lesson kLessons[kCatalogDays][kDailyCatalogTopics] = {
-    {{Animals, 5},    {Objects, 4},   {Fruit, 5}},      // Week 1 Monday
-    {{Body, 16},      {Animals, 5},   {Transport, 4}},
-    {{Transport, 5},  {Fruit, 5},     {Animals, 5}},
-    {{Nature, 10},    {Objects, 4},   {Transport, 4}},
-    {{Objects, 4},    {Transport, 4}, {Animals, 5}},
-    {{Food, 12},      {Fruit, 5},     {Objects, 4}},
-    {{Fruit, 5},      {Transport, 4}, {Objects, 4}},
-    {{Fruit, 4},      {Animals, 5},   {Objects, 4}},    // Week 2 Monday
-    {{Insects, 16},   {Fruit, 4},     {Animals, 5}},
-    {{Animals, 5},    {Transport, 4}, {Fruit, 4}},
-    {{Colors, 8},     {Fruit, 4},     {Objects, 4}},
-    {{Transport, 5},  {Animals, 5},   {Objects, 4}},
-    {{Jobs, 18},      {Objects, 4},   {Animals, 5}},
-    {{Animals, 5},    {Objects, 4},   {Fruit, 4}},
-};
+unsigned ClampMonth(unsigned month) {
+    if (month < 1) return 1;
+    if (month > yomimon_schedule::kMonths) return yomimon_schedule::kMonths;
+    return month;
+}
+
+// The generated tables must tile the flattened NOTE4 record order exactly once:
+// month by month, Monday through Sunday, three lesson slots per day.
+constexpr bool ScheduleTiles() {
+    using namespace yomimon_schedule;
+    if (kMonths < 1 || kTotalCards < 1) return false;
+    unsigned offset = 0;
+    for (unsigned month = 0; month < kMonths; ++month) {
+        for (unsigned day = 0; day < kWeekdays; ++day) {
+            for (unsigned topic = 0; topic < kDailyCatalogTopics; ++topic) {
+                const unsigned count = kLessonCounts[month][day][topic];
+                if (kLessonOffsets[month][day][topic] != offset) return false;
+                if (month == 0 && count == 0) return false;
+                offset += count;
+                if (offset > kTotalCards) return false;
+            }
+        }
+    }
+    return offset == kTotalCards;
+}
+static_assert(ScheduleTiles(), "yomimon_schedule.inc must tile kTotalCards without gaps");
 }  // namespace
 
 Date Date::FromYmd(int year, int month, int day) {
@@ -40,50 +44,46 @@ Date Date::FromYmd(int year, int month, int day) {
     const int days_per_month[] = {31, year % 4 == 0 ? 29 : 28, 31, 30, 31, 30,
                                   31, 31, 30, 31, 30, 31};
     if (day > days_per_month[month - 1]) return {};
-    int days = 365 * (year - 2000) + (year - 1997) / 4 + day - 1;
-    for (int i = 0; i < month - 1; ++i) days += days_per_month[i];
     Date date;
-    date.key_ = year * 10000 + month * 100 + day;
-    // December 28, 2026 is the first Monday of the two-week cycle.
-    date.catalog_day_ = (days + 12) % kCatalogDays;
+    date.days_ = EpochDay(year, month, day);
+    date.weekday_ = static_cast<unsigned>((date.days_ + 5) % kWeekdays);
     return date;
 }
 
-unsigned DeckShape::CardCount(unsigned day, unsigned topic) const {
-    return catalog_ ? kLessons[day][topic].count : kCards;
+unsigned Date::unlock_month() const {
+    if (!valid() || days_ < kCurriculumStartDay) return 1;
+    const unsigned elapsed = static_cast<unsigned>(days_ - kCurriculumStartDay);
+    return ClampMonth(elapsed / yomimon_schedule::kMonthDays + 1);
 }
 
-CardSet DeckShape::SetFor(Card card) const {
-    const auto count = CardCount(card.day, card.topic);
-    constexpr unsigned max_cards = 5;
-    const auto sets = (count + max_cards - 1) / max_cards;
-    // Balance the sets so the last one doesn't get left with just one or two pictures.
-    const auto short_size = count / sets;
-    const auto longer_sets = count % sets;
-    unsigned end = 0;
-    for (unsigned set = 0; ; ++set) {
-        const auto begin = end;
-        end += short_size + (set < longer_sets);
-        if (card.card < end) return {begin, end};
+unsigned DeckShape::CardCount(unsigned day, unsigned topic, unsigned month) const {
+    if (!yomimon_) return kCards;
+    if (day >= kWeekdays || topic >= kDailyCatalogTopics) return 0;
+    const unsigned active = ClampMonth(month);
+    unsigned count = 0;
+    for (unsigned m = 0; m < active; ++m) {
+        count += yomimon_schedule::kLessonCounts[m][day][topic];
     }
+    return count;
 }
 
-bool DeckShape::Contains(Card card) const {
+bool DeckShape::Contains(Card card, unsigned month) const {
     return card.day < DayCount() && card.topic < TopicCount() &&
-        card.card < CardCount(card.day, card.topic);
+        card.card < CardCount(card.day, card.topic, month);
 }
 
-unsigned DeckShape::Index(Card card) const {
-    if (!catalog_) return card.Index();
-    const auto category = kLessons[card.day][card.topic].topic;
-    unsigned index = card.card;
-    for (unsigned previous = 0; previous < category; ++previous) index += kCatalogSizes[previous];
-    for (unsigned day = 0; day < card.day; ++day) {
-        for (const auto lesson : kLessons[day]) {
-            if (lesson.topic == category) index += lesson.count;
+unsigned DeckShape::Index(Card card, unsigned month) const {
+    if (!yomimon_) return card.Index();
+    const unsigned active = ClampMonth(month);
+    unsigned position = card.card;
+    for (unsigned m = 0; m < active; ++m) {
+        const unsigned count = yomimon_schedule::kLessonCounts[m][card.day][card.topic];
+        if (position < count) {
+            return yomimon_schedule::kLessonOffsets[m][card.day][card.topic] + position;
         }
+        position -= count;
     }
-    return index;
+    return yomimon_schedule::kTotalCards;
 }
 
 bool WakeChord::Sample(Millis now, Buttons buttons) {
@@ -121,12 +121,13 @@ std::optional<Millis> WakeChord::next_check(Millis now) const {
 
 Effects Player::Start(Date date, Millis now, Buttons buttons) {
     day_ = observed_ = date;
+    month_ = date.unlock_month();
     BlockButtons(now, buttons);
     return Select(Opening());
 }
 
 Card Player::Opening() const {
-    if (shape_.IsCatalog()) return {day_.catalog_day(), 0, 0};
+    if (shape_.IsYomimon()) return {day_.weekday(), 0, 0};
     return {day_.weekday(), day_.weekday(), 0};
 }
 
@@ -146,6 +147,7 @@ Effects Player::Select(Card next) {
 Effects Player::Boundary(Card next) {
     if (observed_ != day_) {
         day_ = observed_;
+        month_ = day_.unlock_month();
         next = Opening();
     }
     return Select(next);
@@ -208,7 +210,7 @@ Effects Player::Navigate(unsigned button, zectrix::ButtonEvent event) {
         next.topic = (next.topic + (button == kUp ? 1 : topics - 1)) % topics;
         next.card = 0;
     } else {
-        const auto count = shape_.CardCount(next.day, next.topic);
+        const auto count = shape_.CardCount(next.day, next.topic, month_);
         next.card = (next.card + (button == kUp ? 1 : count - 1)) % count;
     }
     return Boundary(next);
@@ -278,9 +280,15 @@ Effects Player::Sample(Millis now, Buttons buttons) {
             phase_ = Phase::Speaking;
             effects.speak = current_;
         } else if (phase_ == Phase::Viewing && now >= advance_at_) {
+            // Autoplay scans the topic in lesson order, then continues with the next
+            // topic's first card and wraps back to the first topic after the last.
             Card next = current_.card;
-            const auto set = shape_.SetFor(next);
-            next.card = next.card + 1 == set.end ? set.begin : next.card + 1;
+            if (next.card + 1 == shape_.CardCount(next.day, next.topic, month_)) {
+                next.card = 0;
+                next.topic = (next.topic + 1) % shape_.TopicCount();
+            } else {
+                next.card += 1;
+            }
             return Boundary(next);
         }
     }

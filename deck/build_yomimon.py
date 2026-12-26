@@ -13,14 +13,15 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from build import GENERATED, decode_speech, make_speech, pack, write_deck
 from captions import HOP_HEADROOM, PICTURE_HEIGHT, caption_payloads
+from generate_yomimon_schedule import main as generate_schedule
 from validate import BUDGET, DECK, HEIGHT, WIDTH, Card, require, validate_blob
+from yomimon_curriculum import MONTHS
 
 PHOTO_URL = 'https://www.yomimon.net/card/pics/'
 SPEECH_URL = 'https://www.yomimon.net/card/sound/'
 RECORDINGS = GENERATED / 'yomimon-recordings'
 PHOTOS = GENERATED / 'yomimon-photos'
 PREVIEWS = GENERATED / 'yomimon-previews'
-CATEGORY_SIZES = (50, 16, 40, 30, 18, 12, 40, 10, 16, 8)
 
 
 def fetch_media(url):
@@ -30,18 +31,21 @@ def fetch_media(url):
 
 
 def load_catalog():
-    catalog = json.loads((DECK / 'yomimon.json').read_text(encoding='utf-8'))
+    published = [entry for group in json.loads((DECK / 'yomimon.json').read_text(encoding='utf-8'))
+                 for entry in group['cards']]
+    published = {code: (korean, english) for code, korean, english in published}
     vietnamese = json.loads((DECK / 'yomimon-vietnamese.json').read_text(encoding='utf-8'))
-    require(tuple(len(group['cards']) for group in catalog) == CATEGORY_SIZES,
-            'Unexpected Yomimon category sizes')
-    entries = [entry for group in catalog for entry in group['cards']]
-    ids = {f'{number:04d}' for number in range(1, sum(CATEGORY_SIZES) + 1)}
-    require({code for code, _, _ in entries} == ids == vietnamese.keys(), 'Expected Yomimon cards 0001–0240')
-    cards = [Card(code, '', (english, korean, vietnamese[code])) for code, korean, english in entries]
+    cards = []
+    for month in MONTHS:
+        for day in month:
+            for lesson in day:
+                for code in lesson:
+                    korean, english = published[code]
+                    cards.append(Card(code, '', (english, korean, vietnamese[code])))
+    require(len(cards) == 203, 'Unexpected monthly curriculum size')
     require(all(label and label.strip() == label for card in cards for label in card.speech),
             'Missing or malformed Yomimon label')
     return cards
-
 
 def load_photo(code):
     path = PHOTOS / f'{code}.jpg'
@@ -55,16 +59,13 @@ def load_photo(code):
     return photo
 
 
-def render_photo(card, *, color=False, captioned=False):
+def render_photo(card, *, captioned=False):
     photo = load_photo(card.word).convert('L')
     top = HOP_HEADROOM if captioned else 0
-    area_height = PICTURE_HEIGHT - top if captioned else HEIGHT - (52 if color else 0)
+    area_height = PICTURE_HEIGHT - top if captioned else HEIGHT
     photo = ImageOps.contain(photo, (WIDTH, area_height), Image.Resampling.LANCZOS)
     frame = Image.new('L', (WIDTH, HEIGHT), 255)
     frame.paste(photo, ((WIDTH - photo.width) // 2, top + (area_height - photo.height) // 2))
-    if color and not captioned:
-        ImageDraw.Draw(frame).text((WIDTH // 2, HEIGHT - 26), card.speech[0], fill=0,
-                                   font=ImageFont.load_default(size=26), anchor='mm')
     return frame.convert('1')
 
 
@@ -113,20 +114,20 @@ def encode_speech(speech):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Build the Yomimon 240-card NOTE4 photo deck.')
+    parser = argparse.ArgumentParser(description='Build the monthly Yomimon NOTE4 photo deck.')
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument('--photos-only', action='store_true', help='Export all monochrome cards as PNGs.')
     actions.add_argument('--validate', action='store_true', help='Validate the generated Yomimon deck.')
     args = parser.parse_args()
+    # The deck and firmware consume the same generated month/count/offset tables.
+    generate_schedule()
     cards = load_catalog()
     if args.validate:
         blob = (GENERATED / 'deck.bin').read_bytes()
     else:
         PHOTOS.mkdir(parents=True, exist_ok=True)
-        color_ids = {card.word for card in cards[-CATEGORY_SIZES[-1]:]}
         with ThreadPoolExecutor(max_workers=5) as workers:
-            images = list(workers.map(lambda card: render_photo(card, color=card.word in color_ids,
-                                                                 captioned=not args.photos_only), cards))
+            images = list(workers.map(lambda card: render_photo(card, captioned=not args.photos_only), cards))
         if args.photos_only:
             PREVIEWS.mkdir(exist_ok=True)
             for card, image in zip(cards, images):
@@ -137,10 +138,10 @@ def main():
         frames = {card.art_key: image.tobytes() for card, image in zip(cards, images)}
         captions = caption_payloads(cards)
         speech = catalog_speech(cards)
-        header = b'MON4' + struct.pack('<10I', *CATEGORY_SIZES)
+        header = b'MON4' + struct.pack('<I', len(cards))
         blob = pack(cards, encode_speech(speech), frames, header=header, captions=captions)
 
-    frames, clips, _ = validate_blob(blob, cards, category_sizes=CATEGORY_SIZES)
+    frames, clips, _ = validate_blob(blob, cards)
     if not args.validate:
         write_deck(blob)
     print(f'{frames} photos, {clips} clips, {len(blob):,} bytes ({BUDGET - len(blob):,} free of 14 MiB)')

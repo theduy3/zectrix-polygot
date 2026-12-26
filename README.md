@@ -42,19 +42,21 @@ idf.py -C firmware build
 
 The photo-only command writes the card PNGs to `deck/generated/yomimon-previews/`. The full build caches the companion JPEGs and word recordings under `deck/generated/`, uses `ffmpeg` and the macOS Linh voice, and writes `deck/generated/deck.bin`. The caption renderer uses Arial Bold and Apple SD Gothic Neo by default. Set `MONICA_CAPTION_FONT` to the path of a font covering Hangul and Vietnamese if the default fonts are unavailable.
 
-The Yomimon deck follows a two-week cycle with three topics per day. It opens on the first topic and repeats a set of four or five pictures until you switch. The full smaller collections, including Colors and Food, are available on one day each. The larger collections are split across several days in the publisher’s order.
+The Yomimon deck uses the approved month-1 curriculum: one repeating week with three topics per day and 86 starter pictures. Later words unlock in four-week intervals using the NOTE4 clock. Months 2–4 add gentler animals, household words, vehicles, food, nature, body parts and useful jobs; Colors, advanced insects and advanced jobs stay out. Colors cannot be taught on the monochrome panel.
 
-| Day | Week 1 | Week 2 |
-|---|---|---|
-| Monday | Animals, Objects, Fruit & Vegetables | Fruit & Vegetables, Animals, Objects |
-| Tuesday | Body Parts, Animals, Transport | Insects, Fruit & Vegetables, Animals |
-| Wednesday | Transport, Fruit & Vegetables, Animals | Animals, Transport, Fruit & Vegetables |
-| Thursday | Nature, Objects, Transport | Colors, Fruit & Vegetables, Objects |
-| Friday | Objects, Transport, Animals | Transport, Animals, Objects |
-| Saturday | Food, Fruit & Vegetables, Objects | Jobs, Objects, Animals |
-| Sunday | Fruit & Vegetables, Transport, Objects | Animals, Objects, Fruit & Vegetables |
+| Day | Topic 1 | Topic 2 | Topic 3 |
+|---|---|---|---|
+| Monday | Animals | Objects | Fruit & Vegetables |
+| Tuesday | Body Parts | Animals | Transport |
+| Wednesday | Transport | Fruit & Vegetables | Animals |
+| Thursday | Nature | Objects | Transport |
+| Friday | Objects | Transport | Animals |
+| Saturday | Food | Fruit & Vegetables | Objects |
+| Sunday | Fruit & Vegetables | Animals | Transport |
 
-Click Up or Down to browse pictures across the day’s sets within a topic. Hold either side button to change topics. Click or hold Front to wiggle the picture. A date change applies at the next card boundary. The cycle starts on December 28, 2026. An unset clock opens the Week 1 Monday lesson.
+Monica automatically walks through every active picture in the current topic, continues into the next topic, and loops the day for a longer hands-off session. Click Up or Down to move one picture backward or forward within the topic. Hold either side button to jump backward or forward a whole topic, after which autoplay continues. Click or hold Front to wiggle the picture. A date change applies at the next card boundary. December 28, 2026 is day one; every 28 days unlocks another month, capped at month 4. An unset clock opens the month-1 Monday lesson.
+
+Month-1 starter words are [data-driven](deck/yomimon_curriculum.py) and generated into `firmware/main/yomimon_schedule.inc`; do not edit that generated include by hand. The catalog has no generic bird or toilet-paper card, so Parrot and Tissue are the closest included cards.
 
 To switch back to the original weekly rotation, rebuild with `deck/build.py` and flash that deck.
 

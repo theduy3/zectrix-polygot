@@ -34,15 +34,15 @@ public:
     Deck(const uint8_t* data, size_t size);
     bool valid() const { return data_ != nullptr; }
     DeckShape shape() const { return shape_; }
-    const uint8_t* Frame(Card card) const;
-    Pcm Clip(Card card, Language language) const;
+    const uint8_t* Frame(Card card, unsigned month) const;
+    Pcm Clip(Card card, Language language, unsigned month) const;
     bool HasCaptions() const { return captions_; }
-    bool DrawCaption(Card card, Language language, uint8_t* pixels) const;
+    bool DrawCaption(Card card, Language language, unsigned month, uint8_t* pixels) const;
     const std::array<SpeechStep, 3>& Speech() const;
-    Millis SpeechDuration(Card card) const;
+    Millis SpeechDuration(Card card, unsigned month) const;
 
 private:
-    uint32_t Offset(Card card, unsigned field) const;
+    uint32_t Offset(Card card, unsigned month, unsigned field) const;
     const uint8_t* CaptionAt(size_t offset, unsigned language) const;
     bool Contains(size_t offset, size_t bytes) const;
     const uint8_t* data_ = nullptr;

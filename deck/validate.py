@@ -91,12 +91,12 @@ def clip_key(card, language, *, publisher_speech=False):
     return language, card.word if publisher_speech and language < 2 else card.speech[language]
 
 
-def validate_blob(blob, cards, *, category_sizes=()):
+def validate_blob(blob, cards):
     publisher_speech = blob[:4] == b'MON4'
     captioned = blob[:4] in (b'MON3', b'MON4')
-    if category_sizes:
-        header = (b'MON4' if captioned else b'MON2') + struct.pack(f'<{len(category_sizes)}I', *category_sizes)
-        slots = sum(category_sizes)
+    if publisher_speech:
+        slots = len(cards)
+        header = b'MON4' + struct.pack('<I', slots)
         sample_bytes, silence = 1, (0x7f, 0xff)
     else:
         header = b'MON3' if captioned else b'MON1'

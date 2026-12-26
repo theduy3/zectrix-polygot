@@ -12,20 +12,36 @@ using Millis = int64_t;
 using Buttons = unsigned;
 constexpr Buttons kUp = 1, kDown = 2, kFront = 4;
 constexpr unsigned kWeekdays = 7, kTopics = 7, kCards = 4;
-constexpr unsigned kCatalogDays = 2 * kWeekdays, kDailyCatalogTopics = 3;
+constexpr unsigned kDailyCatalogTopics = 3;
 constexpr Millis kDebounce = 40, kChordHold = 900;
+
+// Days since 2000-01-01 in the proleptic Gregorian calendar.
+constexpr int EpochDay(int year, int month, int day) {
+    constexpr int kMonthDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    int days = 365 * (year - 2000) + (year - 1997) / 4 + day - 1;
+    for (int i = 1; i < month; ++i) days += kMonthDays[i - 1] + (i == 2 && year % 4 == 0);
+    return days;
+}
+
+namespace yomimon_schedule {
+// The curriculum unlocks one month every 28 days, starting on Monday 2026-12-28.
+constexpr unsigned kMonthDays = 28;
+#include "yomimon_schedule.inc"
+}  // namespace yomimon_schedule
+
+constexpr int kCurriculumStartDay = EpochDay(2026, 12, 28);
 
 class Date {
 public:
     static Date FromYmd(int year, int month, int day);
-    unsigned weekday() const { return catalog_day_ % kWeekdays; }
-    unsigned catalog_day() const { return catalog_day_; }
-    bool valid() const { return key_ != 0; }
-    bool operator!=(Date other) const { return key_ != other.key_; }
+    unsigned weekday() const { return weekday_; }
+    unsigned unlock_month() const;
+    bool valid() const { return days_ >= 0; }
+    bool operator!=(Date other) const { return days_ != other.days_; }
 
 private:
-    unsigned key_ = 0;
-    unsigned catalog_day_ = 0;
+    int days_ = -1;
+    unsigned weekday_ = 0;
 };
 
 struct Card {
@@ -39,29 +55,21 @@ struct Card {
     }
 };
 
-struct CardSet {
-    unsigned begin;
-    unsigned end;
-};
-
 class DeckShape {
 public:
     DeckShape() = default;
-    static DeckShape Catalog() { return DeckShape(true); }
+    static DeckShape Yomimon() { return DeckShape(true); }
 
-    static constexpr std::array<unsigned, 10> kCatalogSizes = {50, 16, 40, 30, 18, 12, 40, 10, 16, 8};
-
-    bool IsCatalog() const { return catalog_; }
-    unsigned DayCount() const { return catalog_ ? kCatalogDays : kWeekdays; }
-    unsigned TopicCount() const { return catalog_ ? kDailyCatalogTopics : kTopics; }
-    unsigned CardCount(unsigned day, unsigned topic) const;
-    CardSet SetFor(Card card) const;
-    bool Contains(Card card) const;
-    unsigned Index(Card card) const;
+    bool IsYomimon() const { return yomimon_; }
+    unsigned DayCount() const { return kWeekdays; }
+    unsigned TopicCount() const { return yomimon_ ? kDailyCatalogTopics : kTopics; }
+    unsigned CardCount(unsigned day, unsigned topic, unsigned month) const;
+    bool Contains(Card card, unsigned month) const;
+    unsigned Index(Card card, unsigned month) const;
 
 private:
-    explicit DeckShape(bool catalog) : catalog_(catalog) {}
-    bool catalog_ = false;
+    explicit DeckShape(bool yomimon) : yomimon_(yomimon) {}
+    bool yomimon_ = false;
 };
 
 struct Draw {
@@ -101,6 +109,7 @@ public:
     void HopFinished(unsigned id, bool success);
     void ObserveDate(Date date) { if (date.valid()) observed_ = date; }
     Effects Wake(Date date);
+    unsigned Month() const { return month_; }
 
 private:
     enum class Phase { Drawing, Previewing, Speaking, Viewing, Stalled, Asleep };
@@ -119,6 +128,7 @@ private:
     Chord chord_ = Chord::Idle;
     Millis chord_since_ = 0;
     Date day_, observed_;
+    unsigned month_ = 1;
     Draw current_{};
     std::optional<Card> baseline_;
     Millis visible_since_ = 0, speak_at_ = 0, advance_at_ = 0;

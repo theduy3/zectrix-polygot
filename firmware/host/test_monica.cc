@@ -13,10 +13,30 @@
 #include "player.h"
 
 using namespace monica;
+using namespace monica::yomimon_schedule;
 
 #define CHECK(...) do {     if (!(__VA_ARGS__)) {         std::cerr << __LINE__ << ": " << #__VA_ARGS__ << '\n';         std::exit(1);     } } while (false)
 
 const Date monday = Date::FromYmd(2026, 11, 23);
+
+// Inverse of monica::EpochDay through Hinnant's civil-from-days conversion.
+Date FromDaysSince2000(long days) {
+    long z = days + 10957;  // 2000-01-01 is 10957 days after 1970-01-01.
+    z += 719468;
+    const long era = z >= 0 ? z / 146097 : (z - 146096) / 146097;
+    const unsigned doe = static_cast<unsigned>(z - era * 146097);
+    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const long year = yoe + era * 400;
+    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const unsigned mp = (5 * doy + 2) / 153;
+    const int month = static_cast<int>(mp + (mp < 10 ? 3 : -9));
+    return Date::FromYmd(static_cast<int>(year + (month <= 2)), month,
+        static_cast<int>(doy - (153 * mp + 2) / 5 + 1));
+}
+
+Date Shifted(int year, int month, int day, int delta) {
+    return FromDaysSince2000(EpochDay(year, month, day) + delta);
+}
 
 struct Rig {
     Player player;
@@ -60,6 +80,14 @@ struct Rig {
     }
 };
 
+// The first topic-0 lesson with at least six month-1 cards, or 7 when none qualifies.
+unsigned RoomyLesson() {
+    for (unsigned day = 0; day < kWeekdays; ++day) {
+        if (kLessonCounts[0][day][0] >= 6) return day;
+    }
+    return kWeekdays;
+}
+
 void Schedule() {
     for (unsigned weekday = 0; weekday < 7; ++weekday) {
         for (unsigned week = 0; week < 2; ++week) {
@@ -71,6 +99,274 @@ void Schedule() {
         CHECK(Rig(invalid).draw.card == (Card{0, 0, 0}));
     }
     CHECK(Date::FromYmd(2028, 2, 29).weekday() == 1);
+}
+
+void CurriculumMonths() {
+    for (auto [y, m, d] : {std::tuple{2026, 11, 23}, {2026, 12, 28}, {2027, 1, 25}, {2028, 2, 29}}) {
+        const auto date = Date::FromYmd(y, m, d);
+        CHECK(!(Shifted(y, m, d, 0) != date));
+        CHECK(Shifted(y, m, d, 1) != date);
+        CHECK(Shifted(y, m, d, 28).weekday() == date.weekday());
+    }
+    // The curriculum starts on Monday 2026-12-28 and unlocks every 28 days.
+    CHECK(Date::FromYmd(2026, 12, 28).weekday() == 0);
+    CHECK(Date{}.unlock_month() == 1);
+    CHECK(Date::FromYmd(2026, 12, 27).unlock_month() == 1);
+    CHECK(Date::FromYmd(2020, 1, 1).unlock_month() == 1);
+    CHECK(Date::FromYmd(2026, 12, 28).unlock_month() == 1);
+    for (unsigned month = 1; month <= kMonths; ++month) {
+        const auto first = Shifted(2026, 12, 28, static_cast<int>(month - 1) * 28);
+        CHECK(first.weekday() == 0);
+        CHECK(first.unlock_month() == month);
+        CHECK(Shifted(2026, 12, 28, static_cast<int>(month - 1) * 28 + 27).unlock_month() == month);
+        if (month < kMonths) {
+            CHECK(Shifted(2026, 12, 28, static_cast<int>(month) * 28).unlock_month() == month + 1);
+        }
+    }
+    // Dates past the final month stay at the last month.
+    CHECK(Shifted(2026, 12, 28, static_cast<int>(kMonths) * 28).unlock_month() == kMonths);
+    CHECK(Shifted(2026, 12, 28, static_cast<int>(kMonths) * 28 + 400).unlock_month() == kMonths);
+}
+
+void CurriculumShape() {
+    const auto shape = DeckShape::Yomimon();
+    CHECK(shape.IsYomimon());
+    CHECK(shape.DayCount() == 7 && shape.TopicCount() == 3);
+
+    const DeckShape weekly;
+    CHECK(!weekly.IsYomimon());
+    CHECK(weekly.CardCount(0, 0, 1) == kCards && weekly.CardCount(0, 0, 99) == kCards);
+    CHECK(weekly.Index({6, 6, 3}, 1) == weekly.Index({6, 6, 3}, 3));
+
+    bool additions = false;
+    for (unsigned day = 0; day < kWeekdays; ++day) {
+        for (unsigned topic = 0; topic < kDailyCatalogTopics; ++topic) {
+            CHECK(kLessonCounts[0][day][topic] >= 1);
+            unsigned cumulative = 0;
+            for (unsigned month = 1; month <= kMonths; ++month) {
+                cumulative += kLessonCounts[month - 1][day][topic];
+                CHECK(shape.CardCount(day, topic, month) == cumulative);
+                additions |= month > 1 && kLessonCounts[month - 1][day][topic] > 0;
+            }
+            // A card index lands in the month whose chunk its position falls into.
+            unsigned before = 0;
+            for (unsigned month = 1; month <= kMonths; ++month) {
+                const unsigned count = kLessonCounts[month - 1][day][topic];
+                for (unsigned card = before; card < before + count; ++card) {
+                    const Card item{day, topic, card};
+                    CHECK(shape.Contains(item, month));
+                    const unsigned expected = kLessonOffsets[month - 1][day][topic] + (card - before);
+                    CHECK(shape.Index(item, month) == expected);
+                    for (unsigned later = month + 1; later <= kMonths; ++later) {
+                        CHECK(shape.Index(item, later) == expected);
+                    }
+                }
+                if (count && month > 1) {
+                    CHECK(!shape.Contains({day, topic, before}, month - 1));
+                }
+                before += count;
+            }
+            CHECK(!shape.Contains({day, topic, before}, kMonths));
+            // Month additions append after all earlier positions in the lesson:
+            // every card keeps its position as later months unlock.
+            CHECK(shape.CardCount(day, topic, kMonths) == before);
+        }
+    }
+    CHECK(additions);
+}
+
+void MonthRollover() {
+    const auto shape = DeckShape::Yomimon();
+    unsigned day = kWeekdays;
+    for (unsigned d = 0; d < kWeekdays; ++d) {
+        if (kLessonCounts[1][d][0] > 0) day = std::min(day, d);
+    }
+    CHECK(day < kWeekdays);
+    const unsigned count1 = kLessonCounts[0][day][0];
+    const unsigned count2 = count1 + kLessonCounts[1][day][0];
+
+    const auto first_date = Shifted(2026, 12, 28, static_cast<int>(day));
+    const auto month2_date = Shifted(2026, 12, 28, 28 + static_cast<int>(day));
+    CHECK(first_date.unlock_month() == 1 && month2_date.unlock_month() == 2);
+    CHECK(first_date.weekday() == day && month2_date.weekday() == day);
+
+    Rig rig(first_date, shape);
+    CHECK(rig.player.Month() == 1);
+    CHECK(rig.draw.card == (Card{day, 0, 0}));
+    rig.Ready();
+    // In month 1, clicks wrap within the month-1 lesson count.
+    rig.Next(rig.Click(4200, kDown), {day, 0, count1 - 1});
+    rig.Visible(4500);
+    rig.player.Drained(rig.draw.id, 4600, true);
+    rig.Next(rig.Click(4700, kUp), {day, 0, 0});
+    rig.Visible(5000);
+    rig.player.Drained(rig.draw.id, 5100, true);
+
+    // Observing a next-month date does not change the active month before a boundary.
+    rig.player.ObserveDate(month2_date);
+    CHECK(rig.player.Month() == 1);
+    // The next transition applies the new date and its unlock month together.
+    rig.Next(rig.Click(5200, kDown), {day, 0, 0});
+    CHECK(rig.player.Month() == 2);
+    rig.Visible(5500);
+    rig.player.Drained(rig.draw.id, 5600, true);
+    // Month-2 navigation wraps across the newly unlocked addition.
+    rig.Next(rig.Click(5700, kDown), {day, 0, count2 - 1});
+    CHECK(count2 - 1 >= count1);
+
+    // Sleeping across the boundary wakes into the new month.
+    Rig sleepy(first_date, shape);
+    sleepy.Ready();
+    CHECK(sleepy.Hold(4100, kUp | kDown).sleep);
+    sleepy.Next(sleepy.player.Wake(month2_date), {day, 0, 0});
+    CHECK(sleepy.player.Month() == 2);
+
+    // An unset clock and a clock past the curriculum end stay at the edge months.
+    CHECK(Rig(Date{}, shape).player.Month() == 1);
+    CHECK(Rig(Shifted(2026, 12, 28, 400), shape).player.Month() == kMonths);
+}
+
+// Autoplay scans every active card of the current topic in lesson order, continues
+// with the first card of the next topic and loops back to topic 0 after the last
+// topic of the day.
+void AutoplayFlow() {
+    Rig rig;
+    Millis now = 100;
+    Card position{0, 0, 0};
+    // The weekly day scans 7 topics x 4 cards, then wraps to topic 0.
+    for (unsigned step = 0; step < 7 * kCards + 2; ++step) {
+        CHECK(rig.draw.card == position);
+        rig.Visible(now);
+        rig.player.Drained(rig.draw.id, now + 100, true);
+        CHECK(rig.player.Sample(now + 9999, 0).empty());
+        position = position.card + 1 == kCards
+            ? Card{0, (position.topic + 1) % 7, 0} : Card{0, position.topic, position.card + 1};
+        rig.Next(rig.player.Sample(now + 10000, 0), position);
+        now += 10100;
+    }
+    CHECK(position == (Card{0, 0, 2}));
+}
+
+void YomimonAutoplay() {
+    const auto shape = DeckShape::Yomimon();
+    const unsigned day = RoomyLesson();
+    CHECK(day < kWeekdays);
+    const auto date = Shifted(2026, 12, 28, static_cast<int>(day));
+    const auto month2_date = Shifted(2026, 12, 28, 28 + static_cast<int>(day));
+
+    // In month 1 the scan covers exactly the month-1 lesson contents, then flows on.
+    Rig rig(date, shape);
+    Millis now = 100;
+    Card position{day, 0, 0};
+    const unsigned count1 = kLessonCounts[0][day][0];
+    for (unsigned step = 0; step <= count1; ++step) {
+        CHECK(rig.draw.card == position);
+        rig.Visible(now);
+        rig.player.Drained(rig.draw.id, now + 100, true);
+        position = position.card + 1 == shape.CardCount(position.day, position.topic, 1)
+            ? Card{day, position.topic + 1, 0} : Card{day, position.topic, position.card + 1};
+        rig.Next(rig.player.Sample(now + 10000, 0), position);
+        now += 10100;
+    }
+    CHECK(position == (Card{day, 1, 1}));
+
+    // In month 2 the same topic's scan includes the appended addition cards in order.
+    Rig unlocked(month2_date, shape);
+    CHECK(unlocked.player.Month() == 2);
+    now = 100;
+    position = {day, 0, 0};
+    const unsigned count2 = count1 + kLessonCounts[1][day][0];
+    CHECK(count2 > count1);
+    for (unsigned step = 0; step <= count2; ++step) {
+        CHECK(unlocked.draw.card == position);
+        unlocked.Visible(now);
+        unlocked.player.Drained(unlocked.draw.id, now + 100, true);
+        position = position.card + 1 == shape.CardCount(position.day, position.topic, 2)
+            ? Card{day, position.topic + 1, 0} : Card{day, position.topic, position.card + 1};
+        unlocked.Next(unlocked.player.Sample(now + 10000, 0), position);
+        now += 10100;
+    }
+    CHECK(position == (Card{day, 1, 1}));
+
+    // A manual jump into the scan resumes the linear flow from that position.
+    Rig jumped(date, shape);
+    jumped.Ready();
+    jumped.Next(jumped.Click(4200, kUp), {day, 0, 1});
+    jumped.Visible(4400);
+    jumped.player.Drained(jumped.draw.id, 4500, true);
+    jumped.Next(jumped.player.Sample(14400, 0), {day, 0, 2});
+
+    // The unattended scan covers every month-1 card in every topic, then loops
+    // the whole day back to topic 0 rather than stopping at the day boundary.
+    Rig full(date, shape);
+    now = 100;
+    position = {day, 0, 0};
+    unsigned total = 0;
+    for (unsigned topic = 0; topic < shape.TopicCount(); ++topic) {
+        total += shape.CardCount(day, topic, 1);
+    }
+    CHECK(total > shape.CardCount(day, 0, 1));
+    for (unsigned step = 0; step <= total; ++step) {
+        CHECK(full.draw.card == position);
+        full.Visible(now);
+        full.player.Drained(full.draw.id, now + 100, true);
+        if (position.card + 1 == shape.CardCount(position.day, position.topic, 1)) {
+            position.card = 0;
+            position.topic = (position.topic + 1) % shape.TopicCount();
+        } else {
+            position.card += 1;
+        }
+        full.Next(full.player.Sample(now + 10000, 0), position);
+        now += 10100;
+    }
+    CHECK(position == (Card{day, 0, 1}));
+}
+
+void YomimonNavigation() {
+    const auto shape = DeckShape::Yomimon();
+    const unsigned day = RoomyLesson();
+    const unsigned count1 = kLessonCounts[0][day][0];
+    const auto date = Shifted(2026, 12, 28, static_cast<int>(day));
+
+    // Clicks move one card at a time through the whole topic and wrap at its end.
+    Rig rig(date, shape);
+    rig.Ready();
+    Millis now = 4200;
+    for (unsigned card = 1; card < count1; ++card) {
+        rig.Next(rig.Click(now, kUp), {day, 0, card});
+        rig.Visible(now + 200);
+        rig.player.Drained(rig.draw.id, now + 300, true);
+        now += 500;
+    }
+    rig.Next(rig.Click(now, kUp), {day, 0, 0});
+    rig.Visible(now + 200);
+    rig.player.Drained(rig.draw.id, now + 300, true);
+    // Down at the first card wraps to the end of the active lesson.
+    Rig wrap(date, shape);
+    wrap.Ready();
+    wrap.Next(wrap.Click(4200, kDown), {day, 0, count1 - 1});
+    wrap.Visible(4500);
+    wrap.player.Drained(wrap.draw.id, 4600, true);
+    wrap.Next(wrap.Click(4700, kUp), {day, 0, 0});
+
+    // Side holds cycle the day's three topics.
+    wrap.Visible(5000);
+    wrap.player.Drained(wrap.draw.id, 5100, true);
+    wrap.Next(wrap.Hold(5200, kDown), {day, 2, 0});
+    wrap.Release(6200);
+    wrap.Visible(6300);
+    wrap.player.Drained(wrap.draw.id, 6450, true);
+    wrap.Next(wrap.Hold(6500, kUp), {day, 0, 0});
+    wrap.Release(7500);
+
+    // Front click and hold only wiggle the current picture.
+    wrap.Visible(7650);
+    wrap.player.Drained(wrap.draw.id, 7800, true);
+    const auto clicked = wrap.Click(7900, kFront);
+    CHECK(clicked.hop == wrap.draw && !clicked.draw && !clicked.speak && !clicked.sleep);
+    wrap.player.HopFinished(wrap.draw.id, true);
+    const auto held = wrap.Hold(8100, kFront, 450);
+    CHECK(held.hop == wrap.draw && !held.draw && !held.speak && !held.sleep);
 }
 
 void Navigation() {
@@ -304,178 +600,135 @@ void DeckAsset() {
     bytes[pcm + 18] = 0xff;
     const Deck deck(bytes.data(), bytes.size());
     CHECK(deck.valid());
-    CHECK(deck.Frame({6, 6, 3}) == bytes.data() + header);
-    CHECK(deck.Clip({6, 6, 3}, Language::Vietnamese).Sample(0) == -204);
-    CHECK(deck.SpeechDuration({6, 6, 3}) == 1501);
-    CHECK(!deck.Frame({7, 0, 0}));
-    CHECK(!deck.Frame({0, 0, 4}));
+    CHECK(deck.Frame({6, 6, 3}, 1) == bytes.data() + header);
+    CHECK(deck.Clip({6, 6, 3}, Language::Vietnamese, 1).Sample(0) == -204);
+    CHECK(deck.SpeechDuration({6, 6, 3}, 1) == 1501);
+    CHECK(!deck.Frame({7, 0, 0}, 1));
+    CHECK(!deck.Frame({0, 0, 4}, 1));
     CHECK(!Deck(bytes.data(), header - 1).valid());
-    CHECK(!Deck(bytes.data(), pcm - 1).Frame({0, 0, 0}));
+    CHECK(!Deck(bytes.data(), pcm - 1).Frame({0, 0, 0}, 1));
     Put32(bytes, 4, header - 1);
-    CHECK(!deck.Frame({0, 0, 0}));
+    CHECK(!deck.Frame({0, 0, 0}, 1));
     Put32(bytes, pcm, 1);
-    CHECK(!deck.Clip({0, 0, 0}, Language::English).data);
+    CHECK(!deck.Clip({0, 0, 0}, Language::English, 1).data);
     Put32(bytes, pcm + 6, UINT32_MAX);
-    CHECK(!deck.Clip({0, 0, 0}, Language::Korean).data);
+    CHECK(!deck.Clip({0, 0, 0}, Language::Korean, 1).data);
     Put32(bytes, 16, UINT32_MAX);
-    CHECK(!deck.Clip({0, 0, 0}, Language::Vietnamese).data);
+    CHECK(!deck.Clip({0, 0, 0}, Language::Vietnamese, 1).data);
     bytes[0] = 'X';
     CHECK(!Deck(bytes.data(), bytes.size()).valid());
 }
 
-void Catalog() {
-    constexpr std::array<unsigned, 10> sizes = {50, 16, 40, 30, 18, 12, 40, 10, 16, 8};
-    constexpr size_t records_offset = 44;
-    constexpr size_t header = records_offset + 240 * 16;
-    constexpr size_t english = header + 239 + kFrameBytes;
-    constexpr size_t korean = english + 4 + 3;
-    constexpr size_t vietnamese = korean + 4 + 16;
-    std::vector<uint8_t> bytes(vietnamese + 4 + 1);
-    std::copy_n("MON2", 4, bytes.begin());
-    for (size_t topic = 0; topic < sizes.size(); ++topic) Put32(bytes, 4 + topic * 4, sizes[topic]);
-    for (size_t index = 0; index < 240; ++index) {
+// MON4 wire layout: magic, the little-endian total record count, then one 16-byte
+// record per flattened curriculum card. Clip payloads follow a length word and,
+// in the captioned formats, the caption geometry and pixels.
+void Mon4Wire() {
+    constexpr unsigned total = kTotalCards;
+    constexpr size_t records_offset = 8;
+    constexpr size_t header = records_offset + total * 16;
+    constexpr size_t english = header + total - 1 + kFrameBytes;
+    constexpr size_t korean = english + 4 + 4 + 3 + 3;
+    constexpr size_t vietnamese = korean + 4 + 4 + 16 + 16;
+    constexpr size_t end = vietnamese + 4 + 4 + 2 + 1;
+    std::vector<uint8_t> bytes(end);
+    std::copy_n("MON4", 4, bytes.begin());
+    Put32(bytes, 4, total);
+    for (size_t index = 0; index < total; ++index) {
         const size_t record = records_offset + index * 16;
         Put32(bytes, record, header + index);
         Put32(bytes, record + 4, english);
         Put32(bytes, record + 8, korean);
         Put32(bytes, record + 12, vietnamese);
     }
+    // English: a 3x1 caption in the center column, then three mu-law samples.
     Put32(bytes, english, 3);
+    bytes[english + 4] = 16; bytes[english + 5] = 0; bytes[english + 6] = 3; bytes[english + 7] = 1;
+    bytes[english + 8] = 0x11; bytes[english + 9] = 0x22; bytes[english + 10] = 0x33;
+    bytes[english + 11] = 0xff; bytes[english + 12] = 0x7f; bytes[english + 13] = 0xfe;
+    // Korean: sixteen samples behind a 4x4 caption in the left column.
     Put32(bytes, korean, 16);
+    bytes[korean + 4] = 0; bytes[korean + 5] = 0; bytes[korean + 6] = 4; bytes[korean + 7] = 4;
+    bytes[korean + 24] = 0x00; bytes[korean + 25] = 0x80;
+    // Vietnamese: one sample behind a 2x1 caption in the right column.
     Put32(bytes, vietnamese, 1);
-    bytes[english + 4] = 0xff;
-    bytes[english + 5] = 0x7f;
-    bytes[english + 6] = 0xfe;
-    bytes[korean + 4] = 0x00;
-    bytes[korean + 5] = 0x80;
-    bytes[vietnamese + 4] = 0x7e;
+    bytes[vietnamese + 4] = 34; bytes[vietnamese + 5] = 0; bytes[vietnamese + 6] = 2; bytes[vietnamese + 7] = 1;
+    bytes[vietnamese + 10] = 0x7e;
 
     const Deck deck(bytes.data(), bytes.size());
     CHECK(deck.valid());
-    CHECK(deck.shape().IsCatalog());
-    const auto shape = deck.shape();
-    CHECK(shape.DayCount() == 14 && shape.TopicCount() == 3);
-    std::array<unsigned, sizes.size() + 1> boundaries{};
-    for (unsigned topic = 0; topic < sizes.size(); ++topic) {
-        boundaries[topic + 1] = boundaries[topic] + sizes[topic];
-    }
-    auto next_record = boundaries;
-    std::array<unsigned, sizes.size()> lesson_counts{};
-    for (unsigned day = 0; day < shape.DayCount(); ++day) {
-        unsigned previous_categories = 0;
-        for (unsigned topic = 0; topic < shape.TopicCount(); ++topic) {
-            const auto first = shape.Index({day, topic, 0});
-            CHECK(first < 240);
-            const auto category = std::upper_bound(boundaries.begin(), boundaries.end(), first) -
-                boundaries.begin() - 1;
-            CHECK(!(previous_categories & (1u << category)));
-            previous_categories |= 1u << category;
-            ++lesson_counts[category];
-            const auto count = shape.CardCount(day, topic);
-            for (unsigned card = 0; card < count; ++card) {
-                const Card item{day, topic, card};
-                const auto index = next_record[category]++;
-                CHECK(index < boundaries[category + 1]);
-                CHECK(deck.Frame(item) == bytes.data() + header + index);
-                const auto set = shape.SetFor(item);
-                CHECK(set.begin <= card && card < set.end && set.end <= count);
-                CHECK(set.end - set.begin >= 4 && set.end - set.begin <= 5);
+    CHECK(deck.shape().IsYomimon());
+    // Records are addressed in flattened lesson order at every month.
+    const Card first{0, 0, 0};
+    CHECK(deck.Frame(first, 1) == bytes.data() + header + kLessonOffsets[0][0][0]);
+    unsigned addition_day = kWeekdays, addition_topic = 0;
+    for (unsigned d = 0; d < kWeekdays; ++d) {
+        for (unsigned t = 0; t < kDailyCatalogTopics; ++t) {
+            if (kLessonCounts[1][d][t] > 0 && addition_day == kWeekdays) {
+                addition_day = d;
+                addition_topic = t;
             }
-            CHECK(!deck.Frame({day, topic, count}));
         }
     }
-    for (unsigned topic = 0; topic < sizes.size(); ++topic) {
-        CHECK(next_record[topic] == boundaries[topic + 1]);
-    }
-    CHECK(lesson_counts == (std::array<unsigned, sizes.size()>{10, 1, 10, 7, 1, 1, 9, 1, 1, 1}));
-    CHECK(shape.Index({1, 0, 0}) == 216); // Week 1 Tuesday begins with Body Parts.
-    CHECK(shape.Index({8, 0, 0}) == 50);  // Week 2 Tuesday begins with Insects.
-    CHECK(!deck.Frame({0, 3, 0}));
-    CHECK(!deck.Frame({14, 0, 0}));
+    CHECK(addition_day < kWeekdays);
+    const Card addition{addition_day, addition_topic, kLessonCounts[0][addition_day][addition_topic]};
+    CHECK(!deck.Frame(addition, 1));
+    CHECK(deck.Frame(addition, 2) == bytes.data() + header + kLessonOffsets[1][addition_day][addition_topic]);
+    CHECK(deck.Frame(addition, kMonths) == bytes.data() + header + kLessonOffsets[1][addition_day][addition_topic]);
 
-    const Card last{10, 0, 7};
-    CHECK(shape.Index(last) == 239);
-    const auto en = deck.Clip(last, Language::English);
-    const auto ko = deck.Clip(last, Language::Korean);
-    const auto vi = deck.Clip(last, Language::Vietnamese);
+    const auto en = deck.Clip(first, Language::English, 1);
+    const auto ko = deck.Clip(first, Language::Korean, 1);
+    const auto vi = deck.Clip(first, Language::Vietnamese, 1);
     CHECK(en.data && en.samples == 3);
     CHECK(en.Sample(0) == 0 && en.Sample(1) == 0 && en.Sample(2) == 8);
     CHECK(ko.data && ko.samples == 16 && ko.Sample(0) == -32124 && ko.Sample(1) == 32124);
     CHECK(vi.data && vi.samples == 1 && vi.Sample(0) == -8);
-    CHECK(deck.SpeechDuration(last) == 1502);
+    CHECK(deck.SpeechDuration(first, 1) == 1502);
     CHECK(deck.Speech()[0].language == Language::Korean);
     CHECK(deck.Speech()[1].language == Language::English);
     CHECK(deck.Speech()[2].language == Language::Vietnamese);
 
+    std::array<uint8_t, kCaptionBytes> captions;
+    captions.fill(0xff);
+    CHECK(deck.HasCaptions());
+    CHECK(deck.DrawCaption(first, Language::English, 1, captions.data()));
+    CHECK(captions[16] == 0x11 && captions[17] == 0x22 && captions[18] == 0x33);
+    CHECK(captions[15] == 0xff && captions[19] == 0xff);
+    CHECK(captions[0] == 0xff);
+    const auto after_english = captions;
+    CHECK(deck.DrawCaption(first, Language::Korean, 1, captions.data()));
+    for (size_t i = 16; i < 34; ++i) CHECK(captions[i] == after_english[i]);
+    CHECK(deck.DrawCaption(first, Language::Vietnamese, 1, captions.data()));
+    CHECK(!deck.DrawCaption({7, 0, 0}, Language::English, 1, captions.data()));
+    CHECK(!deck.DrawCaption(addition, Language::English, 1, captions.data()));
+    CHECK(deck.DrawCaption(addition, Language::English, 2, captions.data()));
+
     CHECK(!Deck(bytes.data(), 3).valid());
     CHECK(!Deck(bytes.data(), records_offset - 1).valid());
     CHECK(!Deck(bytes.data(), header - 1).valid());
-    CHECK(!Deck(bytes.data(), bytes.size() - 1).Clip(last, Language::Vietnamese).data);
-    Put32(bytes, records_offset, header - 1);
-    CHECK(!deck.Frame({0, 0, 0}));
-    Put32(bytes, vietnamese, UINT32_MAX);
-    CHECK(!deck.Clip(last, Language::Vietnamese).data);
-    // Keep the total fixed while changing two category boundaries.
-    Put32(bytes, 4, sizes[0] - 1);
-    Put32(bytes, 8, sizes[1] + 1);
-    CHECK(!Deck(bytes.data(), bytes.size()).valid());
-}
+    CHECK(!Deck(bytes.data(), bytes.size() - 1).Clip(first, Language::Vietnamese, 1).data);
 
-void CatalogNavigation() {
-    const auto shape = DeckShape::Catalog();
-    CHECK(Rig(Date{}, shape).draw.card == (Card{0, 0, 0}));
-    for (unsigned day = 0; day < shape.DayCount(); ++day) {
-        const auto date = day < 4 ? Date::FromYmd(2026, 12, 28 + day) : Date::FromYmd(2027, 1, day - 3);
-        Rig automatic(date, shape);
-        auto now = Millis{100};
-        const auto first = shape.SetFor({day, 0, 0});
-        for (unsigned card = 0; card < first.end; ++card) {
-            CHECK(automatic.draw.card == (Card{day, 0, card}));
-            automatic.Visible(now);
-            automatic.player.Drained(automatic.draw.id, now + 100, true);
-            const auto next = card + 1 == first.end ? 0u : card + 1;
-            automatic.Next(automatic.player.Sample(now + 10000, 0), {day, 0, next});
-            now += 10100;
-        }
-    }
-    CHECK(Rig(Date::FromYmd(2027, 1, 11), shape).draw.card == (Card{0, 0, 0}));
+    auto wrong_count = bytes;
+    Put32(wrong_count, 4, total - 1);
+    CHECK(!Deck(wrong_count.data(), wrong_count.size()).valid());
+    Put32(wrong_count, 4, total + 1);
+    CHECK(!Deck(wrong_count.data(), wrong_count.size()).valid());
 
-    Rig rig(Date::FromYmd(2026, 12, 29), shape);
-    rig.Ready();
-    rig.Next(rig.Click(4200, kDown), {1, 0, 15});
-    auto now = Millis{4500};
-    for (unsigned index : {0u, 1u, 2u, 3u, 4u}) {
-        rig.Visible(now);
-        rig.player.Drained(rig.draw.id, now + 100, true);
-        rig.Next(rig.Click(now + 200, kUp), {1, 0, index});
-        now += 500;
-    }
-    rig.Visible(now);
-    rig.player.Drained(rig.draw.id, now + 100, true);
-    const auto held = rig.Hold(now + 200, kFront, 450);
-    CHECK(held.hop == rig.draw && !held.draw && !held.speak && !held.sleep);
-    rig.Release(now + 700);
-    rig.player.HopFinished(rig.draw.id, true);
-    rig.Next(rig.player.Sample(now + 10000, 0), {1, 0, 5});
-    now += 10100;
-    rig.Visible(now);
-    rig.player.Drained(rig.draw.id, now + 100, true);
-    rig.Next(rig.Hold(now + 200, kDown), {1, 2, 0});
-    rig.Release(now + 1200);
-    rig.Visible(now + 1300);
-    rig.player.Drained(rig.draw.id, now + 1400, true);
-    rig.Next(rig.Hold(now + 1500, kUp), {1, 0, 0});
+    auto mon2 = bytes;
+    std::copy_n("MON2", 4, mon2.begin());
+    CHECK(!Deck(mon2.data(), mon2.size()).valid());
 
-    Rig rollover(Date::FromYmd(2027, 1, 3), shape);
-    rollover.Visible();
-    rollover.player.ObserveDate(Date::FromYmd(2027, 1, 4));
-    CHECK(rollover.player.Sample(10100, 0).empty());
-    rollover.player.Drained(rollover.draw.id, 10200, true);
-    rollover.Next(rollover.player.Sample(11700, 0), {7, 0, 0});
-    rollover.Visible(12000);
-    rollover.player.Drained(rollover.draw.id, 12100, true);
-    CHECK(rollover.Hold(12200, kUp | kDown).sleep);
-    rollover.Next(rollover.player.Wake(Date::FromYmd(2027, 1, 11)), {0, 0, 0});
+    auto bad_frame = bytes;
+    Put32(bad_frame, records_offset, header - 1);
+    CHECK(!Deck(bad_frame.data(), bad_frame.size()).Frame(first, 1));
+    Put32(bad_frame, vietnamese, UINT32_MAX);
+    CHECK(!Deck(bad_frame.data(), bad_frame.size()).Clip(first, Language::Vietnamese, 1).data);
+
+    // A caption outside its language column disables both the caption and the clip.
+    auto bad_caption = bytes;
+    bad_caption[english + 4] = 0;
+    const Deck captioned(bad_caption.data(), bad_caption.size());
+    CHECK(!captioned.DrawCaption(first, Language::English, 1, captions.data()));
+    CHECK(!captioned.Clip(first, Language::English, 1).data);
 }
 
 void GeneratedDeck(const char* path) {
@@ -486,34 +739,36 @@ void GeneratedDeck(const char* path) {
     const Deck deck(bytes.data(), bytes.size());
     CHECK(deck.valid());
     const auto shape = deck.shape();
-    for (unsigned day = 0; day < shape.DayCount(); ++day) {
-        for (unsigned topic = 0; topic < shape.TopicCount(); ++topic) {
-            for (unsigned index = 0; index < shape.CardCount(day, topic); ++index) {
-                const Card card{day, topic, index};
-                const auto* frame = deck.Frame(card);
-                CHECK(frame);
-                std::array<uint8_t, kCaptionBytes> captions;
-                captions.fill(0xff);
-                if (deck.HasCaptions()) {
-                    CHECK(std::equal(captions.begin(), captions.end(), frame + kFrameBytes - kCaptionBytes));
-                    std::array<uint8_t, kFrameBytes> raised, rest;
-                    const auto area = MakeHop(frame, raised.data(), rest.data());
-                    CHECK(area.width > 0 && area.y + area.height <= kHeight - kCaptionHeight);
-                }
-                for (const auto step : deck.Speech()) {
-                    const auto clip = deck.Clip(card, step.language);
-                    CHECK(clip.data && clip.samples > 0);
-                    if (!deck.HasCaptions()) continue;
-                    const auto previous = captions;
-                    CHECK(deck.DrawCaption(card, step.language, captions.data()));
-                    bool added_ink = false;
-                    for (size_t i = 0; i < captions.size(); ++i) {
-                        const auto x = i % kStride;
-                        const auto column = x < 16 ? Language::Korean : x < 34 ? Language::English : Language::Vietnamese;
-                        if (column == step.language) added_ink |= captions[i] != 0xff;
-                        else CHECK(captions[i] == previous[i]);
+    for (unsigned month = 1; month <= kMonths; ++month) {
+        for (unsigned day = 0; day < shape.DayCount(); ++day) {
+            for (unsigned topic = 0; topic < shape.TopicCount(); ++topic) {
+                for (unsigned index = 0; index < shape.CardCount(day, topic, month); ++index) {
+                    const Card card{day, topic, index};
+                    const auto* frame = deck.Frame(card, month);
+                    CHECK(frame);
+                    std::array<uint8_t, kCaptionBytes> captions;
+                    captions.fill(0xff);
+                    if (deck.HasCaptions()) {
+                        CHECK(std::equal(captions.begin(), captions.end(), frame + kFrameBytes - kCaptionBytes));
+                        std::array<uint8_t, kFrameBytes> raised, rest;
+                        const auto area = MakeHop(frame, raised.data(), rest.data());
+                        CHECK(area.width > 0 && area.y + area.height <= kHeight - kCaptionHeight);
                     }
-                    CHECK(added_ink);
+                    for (const auto step : deck.Speech()) {
+                        const auto clip = deck.Clip(card, step.language, month);
+                        CHECK(clip.data && clip.samples > 0);
+                        if (!deck.HasCaptions()) continue;
+                        const auto previous = captions;
+                        CHECK(deck.DrawCaption(card, step.language, month, captions.data()));
+                        bool added_ink = false;
+                        for (size_t i = 0; i < captions.size(); ++i) {
+                            const auto x = i % kStride;
+                            const auto column = x < 16 ? Language::Korean : x < 34 ? Language::English : Language::Vietnamese;
+                            if (column == step.language) added_ink |= captions[i] != 0xff;
+                            else CHECK(captions[i] == previous[i]);
+                        }
+                        CHECK(added_ink);
+                    }
                 }
             }
         }
@@ -599,7 +854,9 @@ int main(int argc, char** argv) {
         {"short-card", ShortCard}, {"centered-speech", CenteredSpeech}, {"long-card", LongCard}, {"rapid-hop", RapidHop},
         {"suppression", Suppression}, {"chord", Chord}, {"hold-deadline", HoldDeadline},
         {"errors", Errors}, {"wake", Wake}, {"deck", DeckAsset}, {"abc", Abc},
-        {"catalog", Catalog}, {"catalog-navigation", CatalogNavigation},
+        {"autoplay-flow", AutoplayFlow}, {"curriculum-months", CurriculumMonths}, {"curriculum-shape", CurriculumShape},
+        {"month-rollover", MonthRollover}, {"yomimon-autoplay", YomimonAutoplay},
+        {"yomimon-navigation", YomimonNavigation}, {"mon4-wire", Mon4Wire},
         {"speech", Speech}, {"hop", Hop}, {"clock", ClockSetup},
     };
     if (argc != 2) return 2;

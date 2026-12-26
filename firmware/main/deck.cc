@@ -10,7 +10,7 @@ constexpr unsigned kCaptionColumns[3][2] = {{16, 34}, {0, 16}, {34, kStride}};
 constexpr std::array<SpeechStep, 3> kWeeklySpeech = {{
     {Language::English, 750}, {Language::Korean, 750}, {Language::Vietnamese, 0},
 }};
-constexpr std::array<SpeechStep, 3> kCatalogSpeech = {{
+constexpr std::array<SpeechStep, 3> kYomimonSpeech = {{
     {Language::Korean, 750}, {Language::English, 750}, {Language::Vietnamese, 0},
 }};
 
@@ -26,18 +26,14 @@ Deck::Deck(const uint8_t* data, size_t size) {
     size_t records_offset = kMagicBytes;
     size_t records = kWeekdays * kTopics * kCards;
     const bool weekly_captioned = std::memcmp(data, "MON3", kMagicBytes) == 0;
-    const bool catalog_captioned = std::memcmp(data, "MON4", kMagicBytes) == 0;
-    if (catalog_captioned || std::memcmp(data, "MON2", kMagicBytes) == 0) {
-        shape = DeckShape::Catalog();
-        const auto& sizes = DeckShape::kCatalogSizes;
-        records_offset += kWordBytes * sizes.size();
+    const bool monthly = std::memcmp(data, "MON4", kMagicBytes) == 0;
+    if (monthly) {
+        // MON4 holds the total record count as one little-endian word before the records.
+        records_offset += kWordBytes;
         if (size < records_offset) return;
-        records = 0;
-        for (size_t topic = 0; topic < sizes.size(); ++topic) {
-            const auto count = Read32(data + kMagicBytes + kWordBytes * topic);
-            if (count != sizes[topic]) return;
-            records += count;
-        }
+        if (Read32(data + kMagicBytes) != yomimon_schedule::kTotalCards) return;
+        shape = DeckShape::Yomimon();
+        records = yomimon_schedule::kTotalCards;
     } else if (!weekly_captioned && std::memcmp(data, "MON1", kMagicBytes) != 0) {
         return;
     }
@@ -49,27 +45,27 @@ Deck::Deck(const uint8_t* data, size_t size) {
     records_offset_ = records_offset;
     header_bytes_ = header_bytes;
     shape_ = shape;
-    captions_ = weekly_captioned || catalog_captioned;
+    captions_ = weekly_captioned || monthly;
 }
 
 bool Deck::Contains(size_t offset, size_t bytes) const {
     return valid() && offset >= header_bytes_ && offset <= size_ && bytes <= size_ - offset;
 }
 
-uint32_t Deck::Offset(Card card, unsigned field) const {
-    if (!valid() || !shape_.Contains(card)) return 0;
-    return Read32(data_ + records_offset_ + kRecordBytes * shape_.Index(card) + kWordBytes * field);
+uint32_t Deck::Offset(Card card, unsigned month, unsigned field) const {
+    if (!valid() || !shape_.Contains(card, month)) return 0;
+    return Read32(data_ + records_offset_ + kRecordBytes * shape_.Index(card, month) + kWordBytes * field);
 }
 
-const uint8_t* Deck::Frame(Card card) const {
-    const auto offset = Offset(card, 0);
+const uint8_t* Deck::Frame(Card card, unsigned month) const {
+    const auto offset = Offset(card, month, 0);
     return Contains(offset, kFrameBytes) ? data_ + offset : nullptr;
 }
 
-Pcm Deck::Clip(Card card, Language language) const {
+Pcm Deck::Clip(Card card, Language language, unsigned month) const {
     const auto field = static_cast<unsigned>(language);
     if (field >= 3) return {};
-    const size_t offset = Offset(card, field + 1);
+    const size_t offset = Offset(card, month, field + 1);
     if (!Contains(offset, kWordBytes)) return {};
     const uint32_t length = Read32(data_ + offset);
     size_t payload_offset = offset + kWordBytes;
@@ -80,7 +76,7 @@ Pcm Deck::Clip(Card card, Language language) const {
     }
     if (!length || !Contains(payload_offset, length)) return {};
     const auto* payload = data_ + payload_offset;
-    if (shape_.IsCatalog()) return {payload, length, Pcm::Encoding::MuLaw};
+    if (shape_.IsYomimon()) return {payload, length, Pcm::Encoding::MuLaw};
     if (length % 2) return {};
     return {payload, length / 2};
 }
@@ -95,10 +91,10 @@ const uint8_t* Deck::CaptionAt(size_t offset, unsigned language) const {
     return geometry;
 }
 
-bool Deck::DrawCaption(Card card, Language language, uint8_t* pixels) const {
+bool Deck::DrawCaption(Card card, Language language, unsigned month, uint8_t* pixels) const {
     const auto field = static_cast<unsigned>(language);
     if (!captions_ || field >= 3) return false;
-    const auto offset = Offset(card, field + 1);
+    const auto offset = Offset(card, month, field + 1);
     if (!Contains(offset, kWordBytes)) return false;
     const auto* geometry = CaptionAt(offset + kWordBytes, field);
     if (!geometry) return false;
@@ -111,14 +107,14 @@ bool Deck::DrawCaption(Card card, Language language, uint8_t* pixels) const {
 }
 
 const std::array<SpeechStep, 3>& Deck::Speech() const {
-    return shape_.IsCatalog() ? kCatalogSpeech : kWeeklySpeech;
+    return shape_.IsYomimon() ? kYomimonSpeech : kWeeklySpeech;
 }
 
-Millis Deck::SpeechDuration(Card card) const {
+Millis Deck::SpeechDuration(Card card, unsigned month) const {
     Millis samples = 0;
     Millis pauses = 0;
     for (const auto step : Speech()) {
-        samples += Clip(card, step.language).samples;
+        samples += Clip(card, step.language, month).samples;
         pauses += step.pause_ms;
     }
     return (samples * 1000 + kSampleRate - 1) / kSampleRate + pauses;

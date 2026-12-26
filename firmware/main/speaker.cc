@@ -148,9 +148,10 @@ bool Speaker::Silence(size_t samples) {
 
 }  // namespace
 
-bool Speak(ZectrixBoard& board, const Deck& deck, Card card, ShowCaption show_caption, void* context) {
-    const std::array<Pcm, 3> clips = {deck.Clip(card, Language::English),
-        deck.Clip(card, Language::Korean), deck.Clip(card, Language::Vietnamese)};
+bool Speak(ZectrixBoard& board, const Deck& deck, Card card, unsigned month,
+           ShowCaption show_caption, void* context) {
+    const std::array<Pcm, 3> clips = {deck.Clip(card, Language::English, month),
+        deck.Clip(card, Language::Korean, month), deck.Clip(card, Language::Vietnamese, month)};
     if (std::any_of(clips.begin(), clips.end(), [](Pcm clip) { return !clip.data; })) return false;
 
     Speaker speaker(board);

@@ -5,7 +5,7 @@ add_executable(monica_tests test_monica.cc ../main/player.cc ../main/deck.cc ../
 target_include_directories(monica_tests PRIVATE ../main ../../../hearth/firmware/components/zectrix_board/include)
 target_compile_features(monica_tests PRIVATE cxx_std_17)
 target_compile_options(monica_tests PRIVATE -Wall -Wextra -Werror -pedantic)
-set(cases schedule navigation rollover short-card centered-speech long-card rapid-hop suppression chord hold-deadline errors wake deck abc speech hop clock catalog catalog-navigation)
+set(cases schedule navigation rollover short-card centered-speech long-card rapid-hop suppression chord hold-deadline errors wake deck abc autoplay-flow curriculum-months curriculum-shape month-rollover yomimon-autoplay yomimon-navigation mon4-wire speech hop clock)
 set(deck_file "${CMAKE_CURRENT_LIST_DIR}/../../deck/generated/deck.bin")
 add_test(NAME generated-deck COMMAND monica_tests generated-deck "${deck_file}")
 
