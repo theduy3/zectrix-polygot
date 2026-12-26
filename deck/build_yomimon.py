@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from build import GENERATED, decode_speech, make_speech, pack, write_deck
 from captions import HOP_HEADROOM, PICTURE_HEIGHT, caption_payloads
+from custom_cards import CUSTOM_LABELS
 from generate_yomimon_schedule import main as generate_schedule
 from validate import BUDGET, DECK, HEIGHT, WIDTH, Card, require, validate_blob
 from yomimon_curriculum import MONTHS
@@ -40,9 +41,13 @@ def load_catalog():
         for day in month:
             for lesson in day:
                 for code in lesson:
-                    korean, english = published[code]
-                    cards.append(Card(code, '', (english, korean, vietnamese[code])))
-    require(len(cards) == 203, 'Unexpected monthly curriculum size')
+                    if code.startswith(('TALK', 'SHAPE')):
+                        english, korean, vietnamese_label = CUSTOM_LABELS[code]
+                    else:
+                        korean, english = published[code]
+                        vietnamese_label = vietnamese[code]
+                    cards.append(Card(code, '', (english, korean, vietnamese_label)))
+    require(len(cards) == 273, 'Unexpected monthly curriculum size')
     require(all(label and label.strip() == label for card in cards for label in card.speech),
             'Missing or malformed Yomimon label')
     return cards
@@ -59,7 +64,24 @@ def load_photo(code):
     return photo
 
 
+def render_custom(card):
+    path = DECK / 'assets/custom' / f'{card.word}.png'
+    require(path.exists(), f'Missing custom artwork {path}')
+    with Image.open(path) as source:
+        art = source.convert('L')
+    require(art.size == (WIDTH, HEIGHT), f'Invalid custom artwork size {path}')
+    bounds = ImageOps.invert(art).point(lambda pixel: 255 if pixel >= 100 else 0).getbbox()
+    require(bounds, f'Blank custom artwork {path}')
+    area_height = PICTURE_HEIGHT - HOP_HEADROOM
+    art = ImageOps.contain(art.crop(bounds), (WIDTH - 40, area_height), Image.Resampling.LANCZOS)
+    frame = Image.new('L', (WIDTH, HEIGHT), 255)
+    frame.paste(art, ((WIDTH - art.width) // 2, HOP_HEADROOM + (area_height - art.height) // 2))
+    return frame.point(lambda pixel: 255 if pixel >= 160 else 0, mode='1')
+
+
 def render_photo(card, *, captioned=False):
+    if card.word.startswith(('TALK', 'SHAPE')):
+        return render_custom(card)
     photo = load_photo(card.word).convert('L')
     top = HOP_HEADROOM if captioned else 0
     area_height = PICTURE_HEIGHT - top if captioned else HEIGHT
@@ -86,11 +108,19 @@ def publisher_clip(key):
 
 def catalog_speech(cards):
     RECORDINGS.mkdir(parents=True, exist_ok=True)
-    keys = [(language, card.word) for card in cards for language in (0, 1)]
+    publisher_cards = [card for card in cards if not card.word.startswith(('TALK', 'SHAPE'))]
+    keys = [(language, card.word) for card in publisher_cards for language in (0, 1)]
     with ThreadPoolExecutor(max_workers=5) as workers:
         speech = dict(zip(keys, workers.map(publisher_clip, keys)))
-    vietnamese, _ = make_speech(cards, languages=(2,))
+    vietnamese, _ = make_speech(publisher_cards, languages=(2,))
     speech.update(vietnamese)
+    # Custom Talk/Shapes cards have no publisher recordings, so all three languages are generated.
+    custom_cards = [card for card in cards if card.word.startswith(('TALK', 'SHAPE'))]
+    custom, _ = make_speech(custom_cards)
+    for card in custom_cards:
+        for language in range(2):
+            speech[language, card.word] = custom[language, card.speech[language]]
+        speech[2, card.speech[2]] = custom[2, card.speech[2]]
     return speech
 
 

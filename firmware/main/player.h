@@ -12,7 +12,7 @@ using Millis = int64_t;
 using Buttons = unsigned;
 constexpr Buttons kUp = 1, kDown = 2, kFront = 4;
 constexpr unsigned kWeekdays = 7, kTopics = 7, kCards = 4;
-constexpr unsigned kDailyCatalogTopics = 3;
+constexpr unsigned kDailyCatalogTopics = 5;
 constexpr Millis kDebounce = 40, kChordHold = 900;
 
 // Days since 2000-01-01 in the proleptic Gregorian calendar.

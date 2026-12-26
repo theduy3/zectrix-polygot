@@ -8,12 +8,20 @@ monochrome panel, and those words are too advanced for the first curriculum.
 
 
 def allocate(plan, sequences):
-    """Cut every lesson's ordered word sequence at the planned occurrence sizes."""
+    """Cut every lesson's ordered word sequence at the planned occurrence sizes.
+
+    Cards may repeat deliberately inside the communication curriculum. The
+    sequence is therefore chunked by total occurrence size, while exact manual
+    repetition is checked separately by the curriculum tests.
+    """
     positions = {name: 0 for name in sequences}
     month = []
     for day in plan:
         lessons = []
         for name, count in day:
+            if not name:
+                lessons.append([])
+                continue
             start = positions[name]
             end = start + count
             lessons.append(sequences[name][start:end])
@@ -24,13 +32,10 @@ def allocate(plan, sequences):
         assert positions[name] == len(sequence), (name, positions[name], len(sequence))
     return month
 
-
 def spread(layout, sequences):
-    """Balance a month's additions across every matching topic occurrence.
+    """Balance a month's additions across matching topic occurrences.
 
-    Month 1 has an approved hand-written rotation. Later additions are gentler
-    and have no approved day assignment, so they are distributed round-robin to
-    keep every day, including Sunday, growing at a similar pace.
+    Review occurrences repeat month-1 words and do not receive new additions.
     """
     occurrences = {name: [] for name in sequences}
     for day, topics in enumerate(layout):
@@ -44,28 +49,25 @@ def spread(layout, sequences):
             assert not sequence, name
             continue
         base, extra = divmod(len(sequence), len(places))
-        position = 0
         for index, (day, topic) in enumerate(places):
-            count = base + (index < extra)
-            plan[day][topic] = (name, count)
-            position += count
-        assert position == len(sequence), name
+            plan[day][topic] = (name, base + (index < extra))
     return allocate(plan, sequences)
 
-
 BASE_LAYOUT = [
-    ['animals', 'objects', 'fruit'],
-    ['body', 'animals', 'transport'],
-    ['transport', 'fruit', 'animals'],
-    ['nature', 'objects', 'transport'],
-    ['objects', 'transport', 'animals'],
-    ['food', 'fruit', 'objects'],
-    ['fruit', 'animals', 'transport'],
+    ['talk', 'animals', 'objects', 'fruit', 'talk_review'],
+    ['talk', 'body', 'animals', 'transport', 'talk_review'],
+    ['talk', 'transport', 'fruit', 'animals', 'shapes'],
+    ['talk', 'nature', 'objects', 'transport', 'shapes'],
+    ['talk', 'objects', 'transport', 'animals', 'talk_review'],
+    ['talk', 'food', 'fruit', 'objects', 'talk_review'],
+    ['talk', 'fruit', 'animals', 'transport', 'shapes'],
 ]
 
 MONTH_THREE_LAYOUT = [list(day) for day in BASE_LAYOUT]
-MONTH_THREE_LAYOUT[3][0] = 'jobs'
-MONTH_THREE_LAYOUT[5][0] = 'jobs'
+# Useful jobs join the ordinary object slots instead of replacing the
+# prioritized Talk and Shapes topics.
+MONTH_THREE_LAYOUT[3][2] = 'jobs'
+MONTH_THREE_LAYOUT[5][3] = 'jobs'
 
 
 STARTERS = {
@@ -99,17 +101,35 @@ STARTERS = {
     'nature': ['0208', '0209', '0216', '0211', '0213'],
     'food': ['0159', '0161', '0162', '0163', '0164', '0165'],
     'body': ['0218', '0231', '0230', '0217', '0226', '0224'],
+    'talk': [
+        # Daily core plus focus words. The four greetings repeat every day.
+        'TALK001', 'TALK002', 'TALK003', 'TALK004', 'TALK005', 'TALK006',
+        'TALK001', 'TALK002', 'TALK003', 'TALK004', 'TALK007', 'TALK008',
+        'TALK001', 'TALK002', 'TALK003', 'TALK004', 'TALK009', 'TALK010',
+        'TALK001', 'TALK002', 'TALK003', 'TALK004', 'TALK011', 'TALK012',
+        'TALK001', 'TALK002', 'TALK003', 'TALK004', 'TALK013', 'TALK014',
+        'TALK001', 'TALK002', 'TALK003', 'TALK004', 'TALK015', 'TALK016',
+        'TALK001', 'TALK002', 'TALK003', 'TALK004', 'TALK017', 'TALK018',
+    ],
+    'talk_review': [
+        'TALK005', 'TALK006',
+        'TALK001', 'TALK002',
+        'TALK009', 'TALK010',
+        'TALK005', 'TALK006',
+    ],
+    'shapes': ['SHAPE001', 'SHAPE002', 'SHAPE003', 'SHAPE004', 'SHAPE005', 'SHAPE006', 'SHAPE007', 'SHAPE008'],
 }
 
 MONTH_ONE_PLAN = [
-    [('animals', 7), ('objects', 5), ('fruit', 5)],       # Monday
-    [('body', 6), ('animals', 3), ('transport', 3)],      # Tuesday
-    [('transport', 9), ('fruit', 4), ('animals', 3)],     # Wednesday
-    [('nature', 5), ('objects', 4), ('transport', 2)],    # Thursday
-    [('objects', 5), ('transport', 1), ('animals', 5)],   # Friday
-    [('food', 6), ('fruit', 4), ('objects', 1)],          # Saturday
-    [('fruit', 1), ('animals', 6), ('transport', 1)],     # Sunday
+    [('talk', 6), ('animals', 7), ('objects', 5), ('fruit', 5), ('talk_review', 2)],
+    [('talk', 6), ('body', 6), ('animals', 3), ('transport', 3), ('talk_review', 2)],
+    [('talk', 6), ('transport', 9), ('fruit', 4), ('animals', 3), ('shapes', 3)],
+    [('talk', 6), ('nature', 5), ('objects', 4), ('transport', 2), ('shapes', 2)],
+    [('talk', 6), ('objects', 5), ('transport', 1), ('animals', 5), ('talk_review', 2)],
+    [('talk', 6), ('food', 6), ('fruit', 4), ('objects', 1), ('talk_review', 2)],
+    [('talk', 6), ('fruit', 1), ('animals', 6), ('transport', 1), ('shapes', 3)],
 ]
+
 
 MONTH_TWO = {
     'animals': [
@@ -122,6 +142,9 @@ MONTH_TWO = {
     'nature': ['0207', '0210', '0212', '0214', '0215'],
     'food': ['0155', '0156', '0157', '0158', '0160', '0166'],
     'body': ['0221', '0220', '0222', '0223', '0225'],
+    'talk': ['TALK019', 'TALK020', 'TALK021', 'TALK022'],
+    'talk_review': [],
+    'shapes': [],
 }
 
 MONTH_THREE = {
@@ -131,6 +154,9 @@ MONTH_THREE = {
     'fruit': ['0167', '0168', '0171', '0177', '0181', '0182', '0184', '0185'],
     'body': ['0227', '0228', '0229', '0232', '0219'],
     'jobs': ['0151', '0146', '0139', '0145', '0142'],
+    'talk': ['TALK023', 'TALK024', 'TALK025', 'TALK026'],
+    'talk_review': [],
+    'shapes': ['SHAPE009', 'SHAPE010', 'SHAPE011', 'SHAPE012'],
     'nature': [], 'food': [],
 }
 
@@ -142,7 +168,7 @@ MONTH_FOUR = {
     'objects': ['0074', '0087', '0094', '0098', '0105'],
     'transport': ['0119', '0125', '0126', '0136'],
     'fruit': ['0187', '0190', '0191', '0193', '0194', '0198', '0199', '0204', '0205', '0206'],
-    'body': [], 'nature': [], 'food': [],
+    'body': [], 'nature': [], 'food': [], 'talk': [], 'talk_review': [], 'shapes': [],
 }
 
 MONTHS = [
@@ -153,7 +179,10 @@ MONTHS = [
 ]
 
 assert len(MONTHS) == 4
-assert all(len(month) == 7 and all(len(day) == 3 for day in month) for month in MONTHS)
-assert len({card for month in MONTHS for day in month for lesson in day for card in lesson}) == sum(
-    len(lesson) for month in MONTHS for day in month for lesson in day
+assert all(len(month) == 7 and all(len(day) == 5 for day in month) for month in MONTHS)
+# Talk repetitions are deliberate. Every Yomimon and Shapes card still appears once.
+assert len({card for month in MONTHS for day in month for lesson in day for card in lesson
+            if not card.startswith('TALK')}) == sum(
+    1 for month in MONTHS for day in month for lesson in day
+    for card in lesson if not card.startswith('TALK')
 )

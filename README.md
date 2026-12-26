@@ -42,21 +42,23 @@ idf.py -C firmware build
 
 The photo-only command writes the card PNGs to `deck/generated/yomimon-previews/`. The full build caches the companion JPEGs and word recordings under `deck/generated/`, uses `ffmpeg` and the macOS Linh voice, and writes `deck/generated/deck.bin`. The caption renderer uses Arial Bold and Apple SD Gothic Neo by default. Set `MONICA_CAPTION_FONT` to the path of a font covering Hangul and Vietnamese if the default fonts are unavailable.
 
-The Yomimon deck uses the approved month-1 curriculum: one repeating week with three topics per day and 86 starter pictures. Later words unlock in four-week intervals using the NOTE4 clock. Months 2–4 add gentler animals, household words, vehicles, food, nature, body parts and useful jobs; Colors, advanced insects and advanced jobs stay out. Colors cannot be taught on the monochrome panel.
+The Yomimon deck uses the approved month-1 curriculum: one repeating week with five slots per day. It combines 86 starter Yomimon pictures with 18 Talk cards and 8 shape cards for communication, greetings, family members and black-and-white-friendly form words. Talk is deliberately prioritized: the day starts with the four core greetings — Hello, Bye-bye, Yes and No — plus two focus words, so greetings and communication repeat every day and more often than the other topics. On non-shape days the day ends with a two-card Talk review; on Wednesday, Thursday and Sunday the last slot is Shapes instead. Later words unlock in four-week intervals using the NOTE4 clock. Months 2–4 add gentler animals, household words, vehicles, food, nature, body parts, useful jobs, gestures/action words and shape words; Colors, advanced insects and advanced jobs stay out. Colors cannot be taught on the monochrome panel.
 
-| Day | Topic 1 | Topic 2 | Topic 3 |
-|---|---|---|---|
-| Monday | Animals | Objects | Fruit & Vegetables |
-| Tuesday | Body Parts | Animals | Transport |
-| Wednesday | Transport | Fruit & Vegetables | Animals |
-| Thursday | Nature | Objects | Transport |
-| Friday | Objects | Transport | Animals |
-| Saturday | Food | Fruit & Vegetables | Objects |
-| Sunday | Fruit & Vegetables | Animals | Transport |
+| Day | Slot 1 | Slot 2 | Slot 3 | Slot 4 | Slot 5 |
+|---|---|---|---|---|---|
+| Monday | Talk | Animals | Objects | Fruit & Vegetables | Talk review |
+| Tuesday | Talk | Body Parts | Animals | Transport | Talk review |
+| Wednesday | Talk | Transport | Fruit & Vegetables | Animals | Shapes |
+| Thursday | Talk | Nature | Objects | Transport | Shapes |
+| Friday | Talk | Objects | Transport | Animals | Talk review |
+| Saturday | Talk | Food | Fruit & Vegetables | Objects | Talk review |
+| Sunday | Talk | Fruit & Vegetables | Animals | Transport | Shapes |
 
-Monica automatically walks through every active picture in the current topic, continues into the next topic, and loops the day for a longer hands-off session. Click Up or Down to move one picture backward or forward within the topic. Hold either side button to jump backward or forward a whole topic, after which autoplay continues. Click or hold Front to wiggle the picture. A date change applies at the next card boundary. December 28, 2026 is day one; every 28 days unlocks another month, capped at month 4. An unset clock opens the month-1 Monday lesson.
+The 18 month-1 Talk cards are greetings, everyday routines and family members: Hello, Bye-bye, Yes, No, Thank you, Please, More, All done, Help, Mine, Again, Pick me up, Mommy, Daddy, Grandma, Grandpa, Baby and Love. Shapes are Circle, Square and Triangle on Wednesday; Heart and Rectangle on Thursday; Star, Diamond and Oval on Sunday. These custom cards use generated speech because Yomimon has no greetings or shapes lessons.
 
-Month-1 starter words are [data-driven](deck/yomimon_curriculum.py) and generated into `firmware/main/yomimon_schedule.inc`; do not edit that generated include by hand. The catalog has no generic bird or toilet-paper card, so Parrot and Tissue are the closest included cards.
+Monica automatically walks through every active picture in the current topic, continues into the next topic, and loops the day for a longer hands-off session. Click Up or Down to move one picture backward or forward within the topic. Hold either side button to jump backward or forward a whole topic, after which autoplay continues. Click or hold Front to wiggle the picture. Hold both side buttons to sleep at any time, including while speech is playing. A date change applies at the next card boundary. December 28, 2026 is day one; every 28 days unlocks another month, capped at month 4. An unset clock opens the month-1 Monday lesson.
+
+Month-1 starter words are [data-driven](deck/yomimon_curriculum.py), custom labels live in `deck/custom_cards.py`, and the schedule is generated into `firmware/main/yomimon_schedule.inc`; do not edit that generated include by hand. The catalog has no generic bird or toilet-paper card, so Parrot and Tissue are the closest included cards.
 
 To switch back to the original weekly rotation, rebuild with `deck/build.py` and flash that deck.
 
