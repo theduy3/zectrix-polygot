@@ -22,11 +22,11 @@ FAMILY_LABELS = {
 # the original family group composition.
 PORTRAITS = {
     # Victoria laughing with Grandpa in front of the mall Christmas tree.
-    'sleep-screen': ('victoria', (.279, .207, .582, .565)),
+    'sleep-screen': ('victoria', (.310, .120, .680, .600)),
     # Mall Christmas tree photos.
     'FAM01': ('grandpa', (.452, .545, .695, .765)),
     'FAM02': ('grandma', (.478, .640, .665, .805)),
-    'victoria-mall': ('grandpa', (.205, .590, .488, .850)),
+    'victoria-mall': ('grandpa', (.200, .580, .470, .750)),
 }
 GROUP_CROPS = {
     'FAM03': (.385, .453, .501, .633),
@@ -40,12 +40,12 @@ def gamma(image, factor):
     return image.point(lut)
 
 
-def portrait(image, bounds, size):
+def portrait(image, bounds, size, gamma_factor=1.15):
     box = tuple(round(fraction * extent) for fraction, extent in zip(bounds, image.size * 2))
     cropped = image.crop(box).convert('L')
     fitted = ImageOps.fit(cropped, size, Image.Resampling.LANCZOS)
     # Slightly deepened midtones keep faces legible after 1-bit dithering.
-    return gamma(ImageOps.autocontrast(fitted, cutoff=1), 1.15)
+    return gamma(ImageOps.autocontrast(fitted, cutoff=1), gamma_factor)
 
 
 def load_photo(path):
@@ -77,8 +77,8 @@ def sleep_screen(victoria):
         # Composite the cutout over white, then deepen midtones for 1-bit dithering.
         white = Image.new('RGB', size, (255, 255, 255))
         white.paste(cutout, (0, 0), cutout)
-        grayscale = gamma(ImageOps.autocontrast(white.convert('L'), cutoff=1), 1.5)
-        panel.paste(grayscale.convert('RGB'), (16, 42))
+        grayscale = gamma(ImageOps.autocontrast(white.convert('L'), cutoff=1), 1.15)
+        panel.paste(grayscale.convert('RGB'), (16 + (140 - size[0]) // 2, 42))
 
     draw = ImageDraw.Draw(panel)
     draw.text((200, 20), 'Sleeping', font=caption_font(0, 25), fill=0, anchor='mm')
@@ -138,7 +138,7 @@ def main():
     if args.grandpa:
         grandpa = load_photo(args.grandpa)
         portrait(grandpa, PORTRAITS['FAM01'][1], (218, 240)).save(FAMILY_DIR / 'FAM01.png')
-        portrait(grandpa, PORTRAITS['victoria-mall'][1], (218, 240)).save(FAMILY_DIR / 'TALK017.png')
+        portrait(grandpa, PORTRAITS['victoria-mall'][1], (218, 240), gamma_factor=1.35).save(FAMILY_DIR / 'TALK017.png')
     if args.grandma:
         portrait(load_photo(args.grandma), PORTRAITS['FAM02'][1], (218, 240)).save(FAMILY_DIR / 'FAM02.png')
     if args.group:
