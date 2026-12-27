@@ -65,10 +65,11 @@ To switch back to the original weekly rotation, rebuild with `deck/build.py` and
 
 ## Add private family portraits
 
-On macOS, run the portrait generator with the child portrait, grandfather portrait, and group photo in that order. The existing crop coordinates are specific to the original compositions. The family build opens each day with the portraits, then continues into the regular lesson. Its sleep screen shows a portrait and Korean and Vietnamese instructions for holding Up and Down together.
+Run the portrait generator with the photos that contain each person. Every input is optional, so one portrait can be refreshed without the others. The crop coordinates are specific to the current photo compositions: Victoria's sleep-screen portrait and Grandpa come from the photo of the two of them in front of the mall Christmas tree, and Grandma comes from the matching photo of her and Victoria. Pass the original group photo as `--group` when regenerating the uncle, aunt, and Kem crops. The family build opens each day with the portraits, then continues into the regular lesson. Its sleep screen shows a portrait and Korean and Vietnamese instructions for holding Up and Down together.
 
 ```sh
-uv run --with pillow==13.0.0 python deck/family_portraits.py CHILD.jpg GRANDFATHER.jpg GROUP.jpg
+uv run --with pillow==13.0.0 python deck/family_portraits.py \
+  --victoria VICTORIA.jpg --grandpa GRANDPA.jpg --grandma GRANDMA.jpg --group GROUP.jpg
 uv run --with pillow==13.0.0 python deck/build_yomimon.py --family
 uv run --with pillow==13.0.0 python deck/build_yomimon.py --family --validate
 idf.py -C firmware -B "$PWD/firmware/build-family" -DMONICA_FAMILY_DECK=ON build
