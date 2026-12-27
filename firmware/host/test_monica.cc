@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <cstring>
 #include <iterator>
 #include <string_view>
 #include <vector>
@@ -10,7 +11,11 @@
 #include "clock_setup.h"
 #include "deck.h"
 #include "hop.h"
+#include "packed_frame.h"
 #include "player.h"
+#include "sha256.h"
+#include "update_http_url.h"
+#include "update_manifest.h"
 
 using namespace monica;
 using namespace monica::yomimon_schedule;
@@ -75,7 +80,7 @@ struct Rig {
 
     void Next(Effects effects, Card expected) {
         CHECK(effects.draw && effects.draw->card == expected);
-        CHECK(!effects.speak && !effects.hop && !effects.sleep);
+        CHECK(!effects.speak && !effects.hop && !effects.sleep && !effects.update);
         draw = *effects.draw;
     }
 };
@@ -822,6 +827,145 @@ void Abc() {
     CHECK(std::all_of(seen.begin(), seen.end(), [](bool value) { return value; }));
 }
 
+
+void UpdateGesture() {
+    constexpr Buttons all = kUp | kDown | kFront;
+    Rig rig;
+    rig.Ready();
+    CHECK(rig.player.Sample(8000, kUp | kDown).empty());
+    CHECK(rig.player.Sample(8500, all).empty());
+    CHECK(rig.player.Sample(10499, all).empty());
+    const auto effect = rig.player.Sample(10500, all);
+    CHECK(effect.update && !effect.sleep && !effect.speak && !effect.draw && !effect.hop);
+    CHECK(rig.player.Sample(12000, all).empty());
+    CHECK(rig.player.Sample(12040, 0).empty());
+    rig.Next(rig.player.UpdateFinished(monday), {0, 0, 0});
+    rig.Release(12100);
+    CHECK(rig.Hold(12500, kUp | kDown).sleep);
+
+    Rig aborted;
+    aborted.Ready();
+    CHECK(aborted.player.Sample(8000, all).empty());
+    CHECK(aborted.player.Sample(8500, kUp | kDown).empty());
+    CHECK(aborted.player.Sample(9600, kUp | kDown).empty());
+    aborted.Release(9700);
+    aborted.Next(aborted.Click(9800, kDown), {0, 0, 3});
+
+    Rig simultaneous;
+    simultaneous.Ready();
+    CHECK(simultaneous.player.Sample(8000, all).empty());
+    CHECK(simultaneous.player.Sample(8899, all).empty());
+    CHECK(simultaneous.player.Sample(9999, all).empty());
+    CHECK(simultaneous.player.Sample(10000, all).update);
+}
+
+bool DigestEquals(const std::array<uint8_t, 32>& digest, const char* expected) {
+    char hex[65]{};
+    WriteSha256Hex(digest, hex);
+    return std::strcmp(hex, expected) == 0;
+}
+
+void Sha256Test() {
+    Sha256 empty;
+    CHECK(DigestEquals(empty.Finish(), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    Sha256 abc;
+    abc.Update("a", 1);
+    abc.Update("bc", 2);
+    CHECK(DigestEquals(abc.Finish(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+
+    const std::array<uint8_t, 20> key{{
+        0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
+        0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
+    }};
+    HmacSha256 hmac(key.data(), key.size());
+    hmac.Update("Hi There", 8);
+    CHECK(DigestEquals(hmac.Finish(), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
+
+    std::array<uint8_t, 32> parsed{};
+    CHECK(ParseSha256Hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", &parsed));
+    CHECK(!ParseSha256Hex("ba7816", &parsed));
+}
+
+void UpdateManifestTest() {
+    constexpr std::string_view json = R"({
+        "version": 7,
+        "firmware_url": "http://server/monica.bin",
+        "firmware_size": 1234,
+        "firmware_sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "deck_url": "http://server/deck.bin",
+        "deck_size": 4567,
+        "deck_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "signature": "f9edde3394accce1efd113b2b38aff195a6e57df2d790f7e8cc8a2927548a598"
+    })";
+    UpdateManifest manifest;
+    CHECK(ParseUpdateManifest(json, &manifest));
+    CHECK(manifest.version == 7);
+    CHECK(manifest.firmware.present && manifest.deck.present && manifest.has_signature);
+    CHECK(std::strcmp(manifest.firmware.url.data(), "http://server/monica.bin") == 0);
+    CHECK(manifest.firmware.size == 1234 && manifest.deck.size == 4567);
+    CHECK(DigestEquals(manifest.firmware.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+
+    std::array<uint8_t, kManifestCanonicalCapacity> canonical{};
+    size_t canonical_size = 0;
+    CHECK(CanonicalizeUpdateManifest(manifest, canonical.data(), canonical.size(), &canonical_size));
+    const std::string_view text(reinterpret_cast<char*>(canonical.data()), canonical_size);
+    CHECK(text.find("monica-update-v1\nversion=7\n") == 0);
+    CHECK(text.find("firmware.url=http://server/monica.bin\n") != std::string_view::npos);
+    CHECK(text.find("deck.sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n") != std::string_view::npos);
+
+    std::array<uint8_t, 32> key{};
+    for (size_t i = 0; i < key.size(); ++i) key[i] = static_cast<uint8_t>(i + 1);
+    CHECK(VerifyUpdateManifest(manifest, key));
+    manifest.firmware.size += 1;
+    CHECK(!VerifyUpdateManifest(manifest, key));
+    key[0] ^= 1;
+    CHECK(!VerifyUpdateManifest(manifest, key));
+
+    UpdateManifest invalid;
+    CHECK(!ParseUpdateManifest("{\"version\":7}", &invalid));
+    CHECK(!ParseUpdateManifest("{\"version\":7,\"firmware_url\":\"http://server/monica.bin\"}", &invalid));
+    CHECK(!ParseUpdateManifest("{\"version\":7,\"firmware_url\":\"ftp://server/monica.bin\",\"firmware_size\":1,\"firmware_sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}", &invalid));
+    CHECK(!ParseUpdateManifest("{\"version\":7,\"firmware_url\":\"https://server/monica.bin\",\"firmware_size\":1,\"firmware_sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}", &invalid));
+}
+
+
+void HttpUrlTest() {
+    HttpUrl url;
+    CHECK(ParseHttpUrl("http://192.168.1.20/manifest.json", &url));
+    CHECK(std::strcmp(url.host.data(), "192.168.1.20") == 0);
+    CHECK(std::strcmp(url.target.data(), "/manifest.json") == 0);
+    CHECK(url.port == 80);
+    CHECK(ParseHttpUrl("http://dell.local:8000/a/b/manifest.json?x=1", &url));
+    CHECK(std::strcmp(url.host.data(), "dell.local") == 0);
+    CHECK(std::strcmp(url.target.data(), "/a/b/manifest.json?x=1") == 0);
+    CHECK(url.port == 8000);
+    CHECK(!ParseHttpUrl("https://dell.local/manifest.json", &url));
+    CHECK(!ParseHttpUrl("http:///manifest.json", &url));
+    CHECK(!ParseHttpUrl("http://dell.local:/manifest.json", &url));
+    CHECK(!ParseHttpUrl("http://dell.local:0/manifest.json", &url));
+    CHECK(!ParseHttpUrl("http://dell.local:65536/manifest.json", &url));
+    CHECK(!ParseHttpUrl("http://dell.local:abc/manifest.json", &url));
+    CHECK(!ParseHttpUrl("http://user@dell.local/manifest.json", &url));
+}
+
+void PackedFrameTest() {
+    std::vector<uint8_t> packed;
+    for (unsigned i = 0; i < 117; ++i) packed.insert(packed.end(), {255, 0xff});
+    packed.insert(packed.end(), {151, 0xff});
+    std::array<uint8_t, kFrameBytes> frame{};
+    CHECK(UnpackFrame(packed.data(), packed.size(), frame.data(), frame.size()));
+    CHECK(std::all_of(frame.begin(), frame.end(), [](uint8_t byte) { return byte == 0xff; }));
+
+    const std::array<uint8_t, 6> literal{{2, 1, 2, 3, 128, 4}};
+    std::array<uint8_t, 4> small{};
+    CHECK(UnpackFrame(literal.data(), literal.size(), small.data(), small.size()));
+    CHECK(small == (std::array<uint8_t, 4>{{1, 2, 3, 4}}));
+    const std::array<uint8_t, 2> truncated{{2, 1}};
+    CHECK(!UnpackFrame(truncated.data(), truncated.size(), small.data(), small.size()));
+    const std::array<uint8_t, 2> overrun{{129, 5}};
+    CHECK(!UnpackFrame(overrun.data(), overrun.size(), small.data(), small.size()));
+}
+
 void ClockSetup() {
     const auto monday = ParseLocalTime("2026-11-23 08:09:10");
     CHECK(monday && monday->tm_wday == 1 && monday->tm_hour == 8 && monday->tm_min == 9);
@@ -876,6 +1020,9 @@ int main(int argc, char** argv) {
         {"month-rollover", MonthRollover}, {"yomimon-autoplay", YomimonAutoplay},
         {"yomimon-navigation", YomimonNavigation}, {"mon4-wire", Mon4Wire},
         {"speech", Speech}, {"hop", Hop}, {"clock", ClockSetup},
+        {"update-gesture", UpdateGesture}, {"sha256", Sha256Test},
+        {"update-manifest", UpdateManifestTest}, {"http-url", HttpUrlTest},
+        {"packed-frame", PackedFrameTest},
     };
     if (argc != 2) return 2;
     for (auto [name, run] : tests) {

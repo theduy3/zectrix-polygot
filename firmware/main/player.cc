@@ -194,7 +194,7 @@ void Player::BlockButtons(Millis now, Buttons buttons) {
 }
 
 bool Player::ResolvingGesture(Buttons buttons) const {
-    if (chord_ == Chord::Holding) return true;
+    if (chord_ == Chord::Holding || update_chord_ == Chord::Holding) return true;
     for (unsigned i = 0; i < kButtons.size(); ++i) {
         const auto& tracker = trackers_[i];
         if (owners_[i] == GestureOwner::Navigation && !tracker.long_sent &&
@@ -217,7 +217,9 @@ Effects Player::Navigate(unsigned button, zectrix::ButtonEvent event) {
 }
 
 Effects Player::Sample(Millis now, Buttons buttons) {
-    if (phase_ == Phase::Asleep) return {};
+    constexpr Buttons kUpdateButtons = kUp | kDown | kFront;
+    if (update_chord_ == Chord::Release && !(buttons & kUpdateButtons)) update_chord_ = Chord::Idle;
+    if (phase_ == Phase::Asleep || phase_ == Phase::Updating) return {};
     const bool can_navigate = phase_ == Phase::Previewing || phase_ == Phase::Viewing || phase_ == Phase::Stalled;
     const bool can_hop = (can_navigate || phase_ == Phase::Speaking) && !display_failed_;
     for (unsigned i = 0; i < kButtons.size(); ++i) {
@@ -232,7 +234,29 @@ Effects Player::Sample(Millis now, Buttons buttons) {
 
     Effects effects;
     const Buttons sides = buttons & kSides;
-    if (chord_ == Chord::Idle && sides == kSides) {
+    const bool update_combo = (buttons & kUpdateButtons) == kUpdateButtons;
+    if (update_combo) {
+        if (update_chord_ == Chord::Idle) {
+            update_chord_ = Chord::Holding;
+            update_chord_since_ = now;
+        }
+        if (chord_ != Chord::Release) chord_ = Chord::Release;
+    } else if (update_chord_ == Chord::Holding) {
+        update_chord_ = Chord::Release;
+    }
+    if (update_chord_ != Chord::Idle) {
+        if (chord_ != Chord::Release) chord_ = Chord::Release;
+        for (auto& owner : owners_) {
+            if (owner != GestureOwner::Idle) owner = GestureOwner::Suppressed;
+        }
+        if (update_chord_ == Chord::Holding && now - update_chord_since_ >= kUpdateChordHold) {
+            phase_ = Phase::Updating;
+            update_chord_ = Chord::Release;
+            effects.update = true;
+            return effects;
+        }
+    }
+    if (chord_ == Chord::Idle && sides == kSides && !(buttons & kFront)) {
         // Holding both sides is the power chord whenever the player is awake,
         // including while speech is playing.
         chord_ = Chord::Holding;
@@ -300,6 +324,14 @@ Effects Player::Wake(Date date) {
     if (phase_ != Phase::Asleep) return {};
     ObserveDate(date);
     chord_ = Chord::Release;
+    return Boundary(baseline_.value_or(current_.card));
+}
+
+Effects Player::UpdateFinished(Date date) {
+    if (phase_ != Phase::Updating) return {};
+    ObserveDate(date);
+    chord_ = Chord::Release;
+    update_chord_ = Chord::Release;
     return Boundary(baseline_.value_or(current_.card));
 }
 

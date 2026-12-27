@@ -11,9 +11,12 @@ from urllib.request import Request, urlopen
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from build import GENERATED, decode_speech, make_speech, pack, write_deck
+from bedtime_cards import BEDTIME_LABELS, BEDTIME_SETS
+from build import GENERATED, decode_speech, make_speech, pack, trim_edges, write_deck
+from calming_cards import CALM_LABELS, CALM_SETS
 from captions import HOP_HEADROOM, PICTURE_HEIGHT, caption_payloads
 from custom_cards import CUSTOM_LABELS
+from family_portraits import FAMILY_DIR, FAMILY_LABELS
 from generate_yomimon_schedule import main as generate_schedule
 from validate import BUDGET, DECK, HEIGHT, WIDTH, Card, require, validate_blob
 from yomimon_curriculum import MONTHS
@@ -31,23 +34,33 @@ def fetch_media(url):
         return response.read()
 
 
-def load_catalog():
+def family_curriculum(private_labels=FAMILY_LABELS):
+    calm_sets = CALM_SETS if CALM_LABELS.keys() <= private_labels.keys() else ((),)
+    bedtime_sets = BEDTIME_SETS if BEDTIME_LABELS.keys() <= private_labels.keys() else ((),)
+    first = [[[*FAMILY_LABELS, *calm_sets[index % len(calm_sets)], *day[0]],
+              *day[1:-1], [*day[-1], *bedtime_sets[index % len(bedtime_sets)]]]
+             for index, day in enumerate(MONTHS[0])]
+    return [first, *MONTHS[1:]]
+
+
+def load_catalog(curriculum=MONTHS, private_labels=FAMILY_LABELS):
     published = [entry for group in json.loads((DECK / 'yomimon.json').read_text(encoding='utf-8'))
                  for entry in group['cards']]
     published = {code: (korean, english) for code, korean, english in published}
     vietnamese = json.loads((DECK / 'yomimon-vietnamese.json').read_text(encoding='utf-8'))
     cards = []
-    for month in MONTHS:
+    for month in curriculum:
         for day in month:
             for lesson in day:
                 for code in lesson:
-                    if code.startswith(('TALK', 'SHAPE')):
+                    if code in private_labels:
+                        english, korean, vietnamese_label = private_labels[code]
+                    elif code in CUSTOM_LABELS:
                         english, korean, vietnamese_label = CUSTOM_LABELS[code]
                     else:
                         korean, english = published[code]
                         vietnamese_label = vietnamese[code]
                     cards.append(Card(code, '', (english, korean, vietnamese_label)))
-    require(len(cards) == 273, 'Unexpected monthly curriculum size')
     require(all(label and label.strip() == label for card in cards for label in card.speech),
             'Missing or malformed Yomimon label')
     return cards
@@ -82,7 +95,11 @@ def render_custom(card):
 def render_photo(card, *, captioned=False):
     if card.word.startswith(('TALK', 'SHAPE')):
         return render_custom(card)
-    photo = load_photo(card.word).convert('L')
+    if card.word in FAMILY_LABELS or card.word in CALM_LABELS or card.word in BEDTIME_LABELS:
+        with Image.open(FAMILY_DIR / f'{card.word}.png') as source:
+            photo = source.convert('L')
+    else:
+        photo = load_photo(card.word).convert('L')
     top = HOP_HEADROOM if captioned else 0
     area_height = PICTURE_HEIGHT - top if captioned else HEIGHT
     photo = ImageOps.contain(photo, (WIDTH, area_height), Image.Resampling.LANCZOS)
@@ -108,19 +125,22 @@ def publisher_clip(key):
 
 def catalog_speech(cards):
     RECORDINGS.mkdir(parents=True, exist_ok=True)
-    publisher_cards = [card for card in cards if not card.word.startswith(('TALK', 'SHAPE'))]
+    local_labels = CUSTOM_LABELS | FAMILY_LABELS | CALM_LABELS | BEDTIME_LABELS
+    publisher_cards = [card for card in cards if card.word not in local_labels]
     keys = [(language, card.word) for card in publisher_cards for language in (0, 1)]
     with ThreadPoolExecutor(max_workers=5) as workers:
         speech = dict(zip(keys, workers.map(publisher_clip, keys)))
     vietnamese, _ = make_speech(publisher_cards, languages=(2,))
     speech.update(vietnamese)
     # Custom Talk/Shapes cards have no publisher recordings, so all three languages are generated.
-    custom_cards = [card for card in cards if card.word.startswith(('TALK', 'SHAPE'))]
+    custom_cards = [card for card in cards if card.word in local_labels]
     custom, _ = make_speech(custom_cards)
     for card in custom_cards:
-        for language in range(2):
-            speech[language, card.word] = custom[language, card.speech[language]]
-        speech[2, card.speech[2]] = custom[2, card.speech[2]]
+        for language, label in enumerate(card.speech):
+            clip = custom[language, label]
+            if card.word in BEDTIME_LABELS or card.word in CALM_LABELS:
+                clip = trim_edges(clip, leading_ms=10, trailing_ms=15)
+            speech[language, card.word if language < 2 else label] = clip
     return speech
 
 
@@ -148,21 +168,37 @@ def main():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument('--photos-only', action='store_true', help='Export all monochrome cards as PNGs.')
     actions.add_argument('--validate', action='store_true', help='Validate the generated Yomimon deck.')
+    parser.add_argument('--family', action='store_true', help='Use the local portraits and private schedule.')
+    parser.add_argument('--calming', action='store_true', help='Include the local calming cards in the family deck.')
+    parser.add_argument('--bedtime', action='store_true', help='Include the local bedtime cards in the family deck.')
     args = parser.parse_args()
-    # The deck and firmware consume the same generated month/count/offset tables.
-    generate_schedule()
-    cards = load_catalog()
+    if (args.calming or args.bedtime) and not args.family:
+        parser.error('--calming and --bedtime require --family')
+    output = FAMILY_DIR if args.family else GENERATED
+    labels = dict(FAMILY_LABELS)
+    if args.calming:
+        labels.update(CALM_LABELS)
+    if args.bedtime:
+        labels.update(BEDTIME_LABELS)
+    curriculum = family_curriculum(labels) if args.family else MONTHS
+    if args.family:
+        require((FAMILY_DIR / 'sleep-screen.bin').is_file(), 'Generate private portraits first')
+        generate_schedule(FAMILY_DIR / 'family_schedule.inc', curriculum=curriculum)
+    else:
+        generate_schedule()
+    cards = load_catalog(curriculum, labels)
     if args.validate:
-        blob = (GENERATED / 'deck.bin').read_bytes()
+        blob = (output / 'deck.bin').read_bytes()
     else:
         PHOTOS.mkdir(parents=True, exist_ok=True)
         with ThreadPoolExecutor(max_workers=5) as workers:
             images = list(workers.map(lambda card: render_photo(card, captioned=not args.photos_only), cards))
         if args.photos_only:
-            PREVIEWS.mkdir(exist_ok=True)
+            previews = output / PREVIEWS.name
+            previews.mkdir(exist_ok=True)
             for card, image in zip(cards, images):
-                image.save(PREVIEWS / f'{card.word}.png')
-            print(f'{len(images)} monochrome cards in {PREVIEWS}')
+                image.save(previews / f'{card.word}.png')
+            print(f'{len(images)} monochrome cards in {previews}')
             return
 
         frames = {card.art_key: image.tobytes() for card, image in zip(cards, images)}
@@ -173,7 +209,7 @@ def main():
 
     frames, clips, _ = validate_blob(blob, cards)
     if not args.validate:
-        write_deck(blob)
+        write_deck(blob, output)
     print(f'{frames} photos, {clips} clips, {len(blob):,} bytes ({BUDGET - len(blob):,} free of 14 MiB)')
 
 

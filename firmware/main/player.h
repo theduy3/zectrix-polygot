@@ -13,7 +13,7 @@ using Buttons = unsigned;
 constexpr Buttons kUp = 1, kDown = 2, kFront = 4;
 constexpr unsigned kWeekdays = 7, kTopics = 7, kCards = 4;
 constexpr unsigned kDailyCatalogTopics = 5;
-constexpr Millis kDebounce = 40, kChordHold = 900;
+constexpr Millis kDebounce = 40, kChordHold = 900, kUpdateChordHold = 2000;
 
 // Days since 2000-01-01 in the proleptic Gregorian calendar.
 constexpr int EpochDay(int year, int month, int day) {
@@ -26,7 +26,11 @@ constexpr int EpochDay(int year, int month, int day) {
 namespace yomimon_schedule {
 // The curriculum unlocks one month every 28 days, starting on Monday 2026-12-28.
 constexpr unsigned kMonthDays = 28;
+#ifdef MONICA_FAMILY_DECK
+#include "family_schedule.inc"
+#else
 #include "yomimon_schedule.inc"
+#endif
 }  // namespace yomimon_schedule
 
 constexpr int kCurriculumStartDay = EpochDay(2026, 12, 28);
@@ -83,8 +87,9 @@ struct Effects {
     std::optional<Draw> speak;
     std::optional<Draw> hop;
     bool sleep = false;
+    bool update = false;
 
-    bool empty() const { return !draw && !speak && !hop && !sleep; }
+    bool empty() const { return !draw && !speak && !hop && !sleep && !update; }
 };
 
 class WakeChord {
@@ -109,10 +114,11 @@ public:
     void HopFinished(unsigned id, bool success);
     void ObserveDate(Date date) { if (date.valid()) observed_ = date; }
     Effects Wake(Date date);
+    Effects UpdateFinished(Date date);
     unsigned Month() const { return month_; }
 
 private:
-    enum class Phase { Drawing, Previewing, Speaking, Viewing, Stalled, Asleep };
+    enum class Phase { Drawing, Previewing, Speaking, Viewing, Stalled, Asleep, Updating };
     enum class Chord { Idle, Holding, Release };
     enum class GestureOwner { Idle, Suppressed, HopOnly, Navigation };
 
@@ -126,7 +132,9 @@ private:
     DeckShape shape_;
     Phase phase_ = Phase::Drawing;
     Chord chord_ = Chord::Idle;
+    Chord update_chord_ = Chord::Idle;
     Millis chord_since_ = 0;
+    Millis update_chord_since_ = 0;
     Date day_, observed_;
     unsigned month_ = 1;
     Draw current_{};

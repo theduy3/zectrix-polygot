@@ -21,7 +21,7 @@ ASSETS = DECK / 'assets'
 GENERATED = DECK / 'generated'
 
 
-def trim_edges(pcm):
+def trim_edges(pcm, *, leading_ms=25, trailing_ms=45):
     samples = array('h', pcm)
     if sys.byteorder != 'little':
         samples.byteswap()
@@ -32,8 +32,8 @@ def trim_edges(pcm):
         if sum(sample * sample for sample in block) >= len(block) * 60**2:
             active.append(start)
     require(active, 'Synthesized speech has no audible samples')
-    start = max(0, active[0] - SAMPLE_RATE * 25 // 1000)
-    stop = min(len(samples), active[-1] + window + SAMPLE_RATE * 45 // 1000)
+    start = max(0, active[0] - SAMPLE_RATE * leading_ms // 1000)
+    stop = min(len(samples), active[-1] + window + SAMPLE_RATE * trailing_ms // 1000)
     return pcm[start * 2:stop * 2]
 
 
@@ -200,11 +200,11 @@ def main():
         write_deck(blob)
 
 
-def write_deck(blob):
-    with TemporaryDirectory(dir=GENERATED) as temporary:
+def write_deck(blob, output=GENERATED):
+    with TemporaryDirectory(dir=output) as temporary:
         packed = Path(temporary) / 'deck.bin'
         packed.write_bytes(blob)
-        packed.replace(GENERATED / 'deck.bin')
+        packed.replace(output / 'deck.bin')
 
 
 if __name__ == '__main__':

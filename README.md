@@ -10,8 +10,9 @@ Each picture says the word once in English, once in Korean, and once in Vietname
 | Up | Next picture | Next topic |
 | Down | Previous picture | Previous topic |
 | Up + Down together | | Sleep or wake |
+| Front + Up + Down together | | Wi-Fi update |
 
-Navigation and sleep work in either quiet window. Start a fresh gesture after speech if you pressed a button while the voice was playing. The hop leaves speech and card timing alone. Sleep displays a moon, the word Sleeping, and the wake shortcut.
+Navigation and sleep work in either quiet window. The three-button update chord must be held for two seconds; it intentionally overrides the two-button sleep chord while all three buttons are down. Start a fresh gesture after speech if you pressed a button while the voice was playing. The hop leaves speech and card timing alone. Sleep displays a moon, the word Sleeping, and the wake shortcut.
 
 ## Build and check on the Mac
 
@@ -20,7 +21,7 @@ The firmware uses ESP-IDF 6.1 and the monochrome board and display components fr
 ```sh
 uv run --with pillow==13.0.0 python deck/build.py
 python3 deck/validate.py
-PYTHONPATH=deck python3 -m unittest discover -s deck/tests
+PYTHONPATH=deck uv run --with pillow==13.0.0 python -m unittest discover -s deck/tests
 cmake -S firmware/host -B firmware/build-host
 cmake --build firmware/build-host
 ctest --test-dir firmware/build-host --output-on-failure
@@ -62,12 +63,82 @@ Month-1 starter words are [data-driven](deck/yomimon_curriculum.py), custom labe
 
 To switch back to the original weekly rotation, rebuild with `deck/build.py` and flash that deck.
 
+## Add private family portraits
+
+On macOS, run the portrait generator with the child portrait, grandfather portrait, and group photo in that order. The existing crop coordinates are specific to the original compositions. The family build opens each day with the portraits, then continues into the regular lesson. Its sleep screen shows a portrait and Korean and Vietnamese instructions for holding Up and Down together.
+
+```sh
+uv run --with pillow==13.0.0 python deck/family_portraits.py CHILD.jpg GRANDFATHER.jpg GROUP.jpg
+uv run --with pillow==13.0.0 python deck/build_yomimon.py --family
+uv run --with pillow==13.0.0 python deck/build_yomimon.py --family --validate
+idf.py -C firmware -B "$PWD/firmware/build-family" -DMONICA_FAMILY_DECK=ON build
+```
+
+The portrait crops, private lesson data, and sleep-screen data stay in the ignored `deck/generated/family/` directory. The firmware and merged flash image from `firmware/build-family/` also contain the private portrait data. Keep those files local.
+
+To include the two worksheet sets in the private build, use `pdftoppm` from Poppler to crop the supplied PDFs, then use both flags when building and validating the deck.
+
+```sh
+uv run --with pillow==13.0.0 python deck/calming_cards.py CALMING.pdf
+uv run --with pillow==13.0.0 python deck/bedtime_cards.py BEDTIME.pdf
+uv run --with pillow==13.0.0 python deck/build_yomimon.py --family --calming --bedtime
+uv run --with pillow==13.0.0 python deck/build_yomimon.py --family --calming --bedtime --validate
+idf.py -C firmware -B "$PWD/firmware/build-family" -DMONICA_FAMILY_DECK=ON build
+```
+
+The calming cards follow the family cards. The bedtime cards appear at the end of the last topic. Each set rotates through three cards a day. The worksheet illustrations stay in `deck/generated/family/` with the other private assets.
+
+## Wireless updates
+
+The firmware uses two OTA app slots plus a writable deck partition. Migrating from the original single-slot layout requires one final USB flash; after that, firmware and deck updates can come from a server on the local network. Back up the 16 MB flash before the migration. The migration flash writes the new partition table, `ota_0`, initial OTA data, and the selected deck.
+
+```sh
+mkdir -p backups
+esptool --chip esp32s3 -p PORT read-flash 0 0x1000000 backups/note4-before-ota-migration.bin
+idf.py -C firmware -B "$PWD/firmware/build-family" -DMONICA_FAMILY_DECK=ON -p PORT flash
+```
+
+Wireless updates use plain HTTP inside the LAN, but every manifest is authenticated with a 32-byte HMAC key. This prevents a network attacker who does not know the key from substituting firmware or deck data. It does not hide the family deck from someone who can already inspect local network traffic. Wi-Fi credentials and the update key are stored in the device NVS; do not put them in Git. WPA2/WPA3-personal networks are supported; enterprise networks, captive portals, IPv6-only networks, HTTPS servers, redirects, and chunked responses are not.
+
+Generate one random key, save it somewhere private outside Git, and keep it in the shell environment while publishing updates. The same key is needed for every future manifest:
+
+```sh
+export MONICA_UPDATE_KEY="$(openssl rand -hex 32)"
+```
+
+With the Note 4 awake and the USB serial monitor open, enter these commands one at a time, replacing the network name, password, server address, and key. Send `show-update-config` afterward to verify the non-secret settings.
+
+```text
+wifi-ssid NETWORK_NAME
+wifi-password NETWORK_PASSWORD
+update-url http://DELL_SERVER:8000/manifest.json
+update-key 64_HEX_CHARACTERS_FROM_MONICA_UPDATE_KEY
+show-update-config
+```
+
+Publish a signed manifest and copies of the artifacts with:
+
+```sh
+python3 deck/make_update_manifest.py \
+  --firmware firmware/build-family/monica.bin \
+  --deck deck/generated/family/deck.bin \
+  --url-prefix http://DELL_SERVER:8000 \
+  --key "$MONICA_UPDATE_KEY"
+```
+
+The output directory is `deck/generated/update/`, which is ignored because it contains the private deck. Serve that directory from the Dell server at the same URL prefix, or copy it there and use nginx/Caddy. For a small local test, `cd deck/generated/update && python3 -m http.server 8000` is enough. Use a new monotonically increasing `--version` for each release; the default is the current Unix time.
+
+To update, hold **Front + Up + Down** together for two seconds. If the Note 4 is asleep, keep holding; the same buttons wake it first, then the two-second update hold starts. The multilingual update screen appears, then the device joins Wi-Fi, downloads the signed manifest, hashes the currently installed firmware and deck, and downloads only artifacts whose SHA-256 differs. A successful update reboots automatically. If the settings, Wi-Fi, server, signature, or checksums fail, a multilingual failure screen appears briefly and normal playback resumes.
+
+Firmware writes go to the inactive OTA slot and are not made bootable until all update steps finish. A newly booted OTA image must confirm itself before another update; power loss or a crash on that first boot rolls back to the previous app. There is only one copy of the 14 MB deck, so power loss during the deck write can leave cards temporarily invalid. Re-trigger the update with power connected; the signed deck will be downloaded again.
+
 ## Install and set the clock
 
 On the original monochrome NOTE4, back up the existing 16 MB of flash before the first install. Substitute its USB serial device for `PORT`. The `flash` command writes the bootloader, partition table, app, and deck.
 
 ```sh
-python -m esptool --chip esp32s3 -p PORT read-flash 0 0x1000000 note4-before-monica.bin
+mkdir -p backups
+esptool --chip esp32s3 -p PORT read-flash 0 0x1000000 backups/note4-before-monica.bin
 idf.py -C firmware -p PORT flash
 idf.py -C firmware -p PORT monitor
 ```

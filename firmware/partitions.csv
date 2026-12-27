@@ -1,3 +1,8 @@
-# Name, Type, SubType, Offset, Size, Flags
-factory, app, factory, 0x10000, 0x1F0000,
-deck, data, 0x40, 0x200000, 0xE00000, readonly
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+ota_0,    app,  ota_0,   0x10000,  0xF0000,
+ota_1,    app,  ota_1,   0x100000, 0xF0000,
+otadata,  data, ota,     0x1F0000, 0x2000,
+update,   data, 0x41,    0x1F2000, 0xE000,
+deck,     data, 0x40,    0x200000, 0xE00000,

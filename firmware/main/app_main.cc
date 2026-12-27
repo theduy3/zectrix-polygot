@@ -8,16 +8,20 @@
 #include "deck.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_sleep.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "hop.h"
+#include "packed_frame.h"
 #include "player.h"
 #include "rtc_pcf8563.h"
 #include "speaker.h"
+#include "wireless_update.h"
 #include "zectrix_board.h"
 #include "zectrix_board_config.h"
 #include "zectrix_epd.h"
@@ -27,7 +31,12 @@ namespace {
 constexpr char kTag[] = "monica";
 constexpr TickType_t kPoll = pdMS_TO_TICKS(10);
 constexpr auto kDeckSubtype = static_cast<esp_partition_subtype_t>(0x40);
-extern const uint8_t kSleepScreen[] asm("_binary_sleep_screen_bin_start");
+extern const uint8_t kSleepScreen[] asm("_binary_sleep_screen_rle_start");
+extern const uint8_t kSleepScreenEnd[] asm("_binary_sleep_screen_rle_end");
+extern const uint8_t kUpdateScreen[] asm("_binary_update_screen_rle_start");
+extern const uint8_t kUpdateScreenEnd[] asm("_binary_update_screen_rle_end");
+extern const uint8_t kUpdateFailedScreen[] asm("_binary_update_failed_screen_rle_start");
+extern const uint8_t kUpdateFailedScreenEnd[] asm("_binary_update_failed_screen_rle_end");
 static_assert(kWidth == ZECTRIX_EPD_PANEL_WIDTH && kHeight == ZECTRIX_EPD_PANEL_HEIGHT);
 static_assert(kFrameBytes == ZECTRIX_EPD_1BPP_FRAME_BYTES);
 
@@ -79,6 +88,7 @@ public:
         console_ready_ = result == ESP_OK;
         if (!console_ready_) ESP_LOGE(kTag, "USB input: %s", esp_err_to_name(result));
         ESP_LOGI(kTag, "RTC setup command: set-time YYYY-MM-DD HH:MM:SS (local time)");
+        ESP_LOGI(kTag, "Wireless update commands: wifi-ssid, wifi-password, update-url, update-key");
     }
 
     void ReadConsole() {
@@ -126,18 +136,20 @@ private:
         const auto time = !overflow_ && line.substr(0, prefix.size()) == prefix ?
             ParseLocalTime(line.substr(prefix.size())) : std::nullopt;
         if (time) pending_ = time;
-        else ESP_LOGW(kTag, "Use set-time YYYY-MM-DD HH:MM:SS");
+        else if (!wireless_update::HandleConsoleCommand(line)) {
+            ESP_LOGW(kTag, "Use set-time YYYY-MM-DD HH:MM:SS or an update command");
+        }
     }
 
     ZectrixBoard& board_;
-    std::array<char, 48> line_{};
+    std::array<char, 256> line_{};
     size_t length_ = 0;
     bool overflow_ = false;
     bool console_ready_ = false;
     std::optional<std::tm> pending_;
 };
 
-enum class JobKind { Frame, Hop, Sleep, Speech, Caption };
+enum class JobKind { Frame, Hop, Sleep, Speech, Caption, Update, UpdateFailed };
 struct Job { JobKind kind; Draw draw; Language language = Language::English; unsigned month = 1; unsigned generation = 0; };
 struct Result { Job job; Millis finished; bool success; };
 
@@ -152,11 +164,13 @@ private:
     void AudioLoop();
     void Dispatch(Effects effects);
     esp_err_t Full(const uint8_t* frame);
+    esp_err_t Packed(const uint8_t* start, const uint8_t* end);
     bool Hop(const uint8_t* frame);
     bool FrameQueued() const;
     void Report(Job job, bool success);
     bool Restore(const uint8_t* frame, bool caption_visible);
     bool ShowCaption(Draw draw, Language language, unsigned month);
+    void RunWirelessUpdate();
     void MapDeck();
 
     ZectrixBoard board_;
@@ -174,6 +188,7 @@ private:
     std::atomic<unsigned> speech_generation_{0};
     bool playing_ = false;
     bool sleeping_ = false;
+    bool updating_ = false;
 };
 
 void App::MapDeck() {
@@ -213,6 +228,16 @@ void App::Dispatch(Effects effects) {
         sleeping_ = true;
         xQueueSendToBack(display_jobs_, &job, portMAX_DELAY);
     }
+    if (effects.update) {
+        ++speech_generation_;
+        xQueueReset(audio_jobs_);
+        board_.SetAudioPower(false);
+        const Job job{JobKind::Update, {}};
+        playing_ = false;
+        sleeping_ = false;
+        updating_ = true;
+        xQueueSendToBack(display_jobs_, &job, portMAX_DELAY);
+    }
 }
 
 bool App::FrameQueued() const {
@@ -224,6 +249,11 @@ esp_err_t App::Full(const uint8_t* frame) {
     auto error = zectrix_epd_power_on(display_);
     if (error == ESP_OK) error = zectrix_epd_refresh_full_1bpp(display_, frame, kFrameBytes);
     return error;
+}
+
+esp_err_t App::Packed(const uint8_t* start, const uint8_t* end) {
+    if (!UnpackFrame(start, end - start, rest_.data(), rest_.size())) return ESP_ERR_INVALID_SIZE;
+    return Full(rest_.data());
 }
 
 bool App::Hop(const uint8_t* frame) {
@@ -310,12 +340,21 @@ void App::DisplayLoop() {
                 continue;
             }
             case JobKind::Sleep: {
-                const auto draw = Full(kSleepScreen);
+                const auto draw = Packed(kSleepScreen, kSleepScreenEnd);
                 const auto power = zectrix_epd_power_off(display_);
                 success = draw == ESP_OK && power == ESP_OK;
                 ESP_LOGI(kTag, "Sleep screen %s", success ? "drawn" : "failed");
                 break;
             }
+            case JobKind::Update:
+                success = Packed(kUpdateScreen, kUpdateScreenEnd) == ESP_OK;
+                ESP_LOGI(kTag, "Update screen %s", success ? "drawn" : "failed");
+                break;
+            case JobKind::UpdateFailed:
+                success = Packed(kUpdateFailedScreen, kUpdateFailedScreenEnd) == ESP_OK;
+                if (success) vTaskDelay(pdMS_TO_TICKS(3000));
+                ESP_LOGI(kTag, "Update failure screen %s", success ? "drawn" : "failed");
+                break;
             case JobKind::Speech:
                 break;
         }
@@ -351,14 +390,33 @@ void App::AudioLoop() {
     }
 }
 
+void App::RunWirelessUpdate() {
+    ESP_LOGI(kTag, "Wireless update started");
+    const auto status = wireless_update::Run();
+    updating_ = false;
+    if (status == wireless_update::Status::Updated) {
+        ESP_LOGI(kTag, "Wireless update complete; restarting");
+        vTaskDelay(pdMS_TO_TICKS(150));
+        esp_restart();
+    }
+    if (status == wireless_update::Status::NoUpdate) ESP_LOGI(kTag, "Firmware and deck already match the manifest");
+    else {
+        const Job job{JobKind::UpdateFailed, {}};
+        xQueueSendToBack(display_jobs_, &job, portMAX_DELAY);
+    }
+    Dispatch(player_.UpdateFinished(clock_.Read()));
+}
+
 void App::Run() {
     ESP_ERROR_CHECK(board_.Init());
+    ESP_ERROR_CHECK(wireless_update::InitConfigStore());
     clock_.InitConsole();
     MapDeck();
     player_ = Player(deck_.shape());
     zectrix_epd_config_t display_config{};
     zectrix_epd_get_default_config(&display_config);
     ESP_ERROR_CHECK(zectrix_epd_new(&display_config, &display_));
+    if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) ESP_LOGI(kTag, "Boot image confirmed");
     display_jobs_ = xQueueCreate(2, sizeof(Job));
     audio_jobs_ = xQueueCreate(1, sizeof(Job));
     results_ = xQueueCreate(8, sizeof(Result));
@@ -373,7 +431,7 @@ void App::Run() {
     auto clock_again = Now() + 1000;
     for (;;) {
         clock_.ReadConsole();
-        if (!playing_ && !sleeping_ && (Now() >= clock_again || clock_.has_pending())) {
+        if (!playing_ && !sleeping_ && !updating_ && (Now() >= clock_again || clock_.has_pending())) {
             player_.ObserveDate(clock_.Read());
             clock_again = Now() + 1000;
         }
@@ -407,6 +465,12 @@ void App::Run() {
                     sleeping_ = false;
                     Dispatch(player_.Wake(clock_.Read()));
                     clock_again = Now() + 1000;
+                    break;
+                case JobKind::Update:
+                    RunWirelessUpdate();
+                    clock_again = Now() + 1000;
+                    break;
+                case JobKind::UpdateFailed:
                     break;
             }
         }
