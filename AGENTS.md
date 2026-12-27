@@ -25,6 +25,8 @@ python "$IDF_PATH/tools/idf.py" -C firmware -B "$PWD/firmware/build-family" -DMO
 
 `/private/tmp` may not survive a reboot. The family deck and generated update artifacts are private and ignored by Git; do not publish them.
 
+After a USB migration flash, the Note 4 can remain in `DOWNLOAD(USB/UART0)` because a USB-Serial/JTAG hard reset does not re-sample the boot strapping pins. If the monitor shows `waiting for download`, run `python -m esptool --chip esp32s3 -p PORT --after watchdog-reset read-mac` once, then monitor normally.
+
 ## Firmware constraints
 
 The OTA app slots are `0xF0000` bytes. Check the final `monica.bin binary size` line after every wireless/networking change. The family firmware currently has only about 10% flash headroom. The 14 MB deck has no second slot, so deck writes are not power-loss atomic.

@@ -99,6 +99,12 @@ esptool --chip esp32s3 -p PORT read-flash 0 0x1000000 backups/note4-before-ota-m
 idf.py -C firmware -B "$PWD/firmware/build-family" -DMONICA_FAMILY_DECK=ON -p PORT flash
 ```
 
+If the serial monitor stops at `waiting for download` after the flash, the USB-Serial/JTAG hard reset did not re-sample the boot strapping pins. Reset once with the watchdog, which does re-sample them, then open the monitor again:
+
+```sh
+esptool --chip esp32s3 -p PORT --after watchdog-reset read-mac
+```
+
 Wireless updates use plain HTTP inside the LAN, but every manifest is authenticated with a 32-byte HMAC key. This prevents a network attacker who does not know the key from substituting firmware or deck data. It does not hide the family deck from someone who can already inspect local network traffic. Wi-Fi credentials and the update key are stored in the device NVS; do not put them in Git. WPA2/WPA3-personal networks are supported; enterprise networks, captive portals, IPv6-only networks, HTTPS servers, redirects, and chunked responses are not.
 
 Generate one random key, save it somewhere private outside Git, and keep it in the shell environment while publishing updates. The same key is needed for every future manifest:
