@@ -65,7 +65,7 @@ To switch back to the original weekly rotation, rebuild with `deck/build.py` and
 
 ## Add private family portraits
 
-Run the portrait generator with the photos that contain each person. Every input is optional, so one portrait can be refreshed without the others. The crop coordinates are specific to the current photo compositions: Victoria's sleep-screen portrait and Grandpa come from the photo of the two of them in front of the mall Christmas tree, and Grandma comes from the matching photo of her and Victoria. Pass the original group photo as `--group` when regenerating the uncle, aunt, and Kem crops. The family build opens each day with the portraits, then continues into the regular lesson. Its sleep screen shows a portrait and Korean and Vietnamese instructions for holding Up and Down together.
+Run the portrait generator with the photos that contain each person. Every input is optional, so one portrait can be refreshed without the others. The crop coordinates are specific to the current photo compositions: Grandpa and Grandma come from the mall Christmas-tree photos, and Victoria's sleep-screen portrait comes from her Christmas cutout PNG with its transparent background preserved (pass the same file as `--victoria`). Pass the original group photo as `--group` when regenerating the uncle, aunt, and Kem crops. The family build opens each day with the portraits, then continues into the regular lesson. Its sleep screen shows a portrait, a device diagram marking the two side buttons with ▲ and ▼, and English, Korean and Vietnamese instructions for holding them together.
 
 ```sh
 uv run --with pillow==13.0.0 python deck/family_portraits.py \

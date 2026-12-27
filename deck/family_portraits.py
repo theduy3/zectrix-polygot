@@ -22,7 +22,7 @@ FAMILY_LABELS = {
 # the original family group composition.
 PORTRAITS = {
     # Victoria laughing with Grandpa in front of the mall Christmas tree.
-    'sleep-screen': ('victoria', (.285, .640, .430, .773)),
+    'sleep-screen': ('victoria', (.279, .207, .582, .565)),
     # Mall Christmas tree photos.
     'FAM01': ('grandpa', (.452, .545, .695, .765)),
     'FAM02': ('grandma', (.478, .640, .665, .805)),
@@ -60,24 +60,69 @@ def load_photo(path):
 
 
 def sleep_screen(victoria):
-    panel = Image.new('L', (WIDTH, HEIGHT), 255)
-    panel.paste(portrait(victoria, PORTRAITS['sleep-screen'][1], (151, 245)), (13, 27))
+    panel = Image.new('RGB', (WIDTH, HEIGHT), (255, 255, 255))
+
+    # Victoria's cutout keeps its transparent silhouette; transparent pixels
+    # composite onto the white panel, never onto a black background.
+    box = tuple(round(fraction * extent) for fraction, extent in zip(PORTRAITS['sleep-screen'][1], victoria.size * 2))
+    cutout = victoria.crop(box) if victoria.mode == 'RGBA' else None
+    if cutout is None:
+        fitted = portrait(victoria, PORTRAITS['sleep-screen'][1], (128, 168))
+        panel.paste(fitted.convert('RGB'), (16, 42))
+    else:
+        max_height, max_width = 168, 140
+        scale = min(max_width / cutout.width, max_height / cutout.height)
+        size = (round(cutout.width * scale), round(cutout.height * scale))
+        cutout = cutout.resize(size, Image.Resampling.LANCZOS)
+        # Composite the cutout over white, then deepen midtones for 1-bit dithering.
+        white = Image.new('RGB', size, (255, 255, 255))
+        white.paste(cutout, (0, 0), cutout)
+        grayscale = gamma(ImageOps.autocontrast(white.convert('L'), cutoff=1), 1.5)
+        panel.paste(grayscale.convert('RGB'), (16, 42))
+
     draw = ImageDraw.Draw(panel)
-    draw.text((278, 41), 'Sleeping', font=caption_font(0, 25), fill=0, anchor='mm')
-    draw.text((278, 80), '▲ + ▼', font=caption_font(0, 25), fill=0, anchor='mm')
-    draw.line((184, 104, 382, 104), fill=0, width=1)
+    draw.text((200, 20), 'Sleeping', font=caption_font(0, 25), fill=0, anchor='mm')
+
+    # Device diagram: the side buttons sit on the right edge, marked ▲ and ▼.
+    left, top = 232, 46
+    body_w, body_h = 118, 150
+    draw.rounded_rectangle([left, top, left + body_w, top + body_h], radius=10, outline=0, width=2)
+    screen_inset = 12
+    sx0, sy0 = left + screen_inset, top + screen_inset + 4
+    sx1, sy1 = left + body_w - screen_inset, top + body_h - screen_inset - 4
+    draw.rectangle([sx0, sy0, sx1, sy1], outline=0, width=1)
+    # Sleeping moon in the device screen.
+    mcx, mcy, mr = (sx0 + sx1) // 2, (sy0 + sy1) // 2 - 8, 20
+    draw.ellipse([mcx - mr, mcy - mr, mcx + mr, mcy + mr], fill=0)
+    draw.ellipse([mcx - mr + 10, mcy - mr - 6, mcx + mr + 10, mcy + mr - 6], fill=255)
+    for star_x, star_y in ((sx0 + 14, sy0 + 14), (sx1 - 18, sy0 + 22), (sx0 + 20, sy1 - 30)):
+        draw.line([(star_x - 4, star_y), (star_x + 4, star_y)], fill=0, width=2)
+        draw.line([(star_x, star_y - 4), (star_x, star_y + 4)], fill=0, width=2)
+    button_w, button_h, button_gap = 12, 30, 12
+    bx0 = left + body_w - 2
+    for index, triangle in enumerate((-1, 1)):
+        by0 = top + 44 + index * (button_h + button_gap)
+        draw.rounded_rectangle([bx0, by0, bx0 + button_w, by0 + button_h], radius=3, fill=0)
+        cx, cy = bx0 + button_w // 2, by0 + button_h // 2
+        half, height = 4, 4
+        if triangle < 0:
+            draw.polygon([(cx - half, cy + 3), (cx + half, cy + 3), (cx, cy - height)], fill=255)
+        else:
+            draw.polygon([(cx - half, cy - 3), (cx + half, cy - 3), (cx, cy + height)], fill=255)
+    arrow_y = top + 44 + button_h + button_gap // 2
+    draw.text((left + body_w // 2, top + body_h + 16), 'hold', font=caption_font(0, 15), fill=0, anchor='mm')
+
+    # Wake instructions in all three languages, one line each.
     lines = [
-        (1, 131, '위·아래 버튼을'),
-        (1, 158, '같이 길게 누르세요'),
-        (2, 207, 'Nhấn giữ cùng lúc'),
-        (2, 234, 'nút Lên và Xuống'),
+        (0, 230, 'Hold ▲ + ▼ together to wake'),
+        (1, 257, '▲와 ▼를 같이 길게 누르세요'),
+        (2, 284, 'Nhấn giữ ▲ và ▼ cùng lúc'),
     ]
     for language, y, line in lines:
         face = caption_font(language, 21)
-        assert draw.textlength(line, font=face) <= 212
-        draw.text((278, y), line, font=face, anchor='mm', fill=0)
+        assert draw.textlength(line, font=face) <= 392, line
+        draw.text((200, y), line, font=face, anchor='mm', fill=0)
     return panel.convert('1')
-
 
 def main():
     parser = argparse.ArgumentParser(description='Create private Note 4 portraits and sleep screen.')
