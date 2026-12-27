@@ -30,14 +30,19 @@ jobs:
 
       - name: Run host tests
         working-directory: zectrix-polygot
+        shell: bash --noprofile --norc -e -o pipefail {0}
         run: |
+          source "$IDF_PATH/export.sh"
           cmake -S firmware/host -B firmware/build-host-ci
           cmake --build firmware/build-host-ci -j2
           ctest --test-dir firmware/build-host-ci -E generated-deck --output-on-failure
 
       - name: Build firmware
         working-directory: zectrix-polygot
-        run: idf.py -C firmware -B "$PWD/firmware/build-ci" -DMONICA_FIRMWARE_ONLY=ON build
+        shell: bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          source "$IDF_PATH/export.sh"
+          idf.py -C firmware -B "$PWD/firmware/build-ci" -DMONICA_FIRMWARE_ONLY=ON build
 
       - uses: actions/upload-artifact@v4
         with:
