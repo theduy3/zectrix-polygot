@@ -8,7 +8,7 @@
 namespace monica {
 
 constexpr size_t kUpdateUrlCapacity = 192;
-constexpr size_t kManifestCanonicalCapacity = 1024;
+constexpr size_t kManifestCanonicalCapacity = 1536;
 
 struct UpdateArtifact {
     bool present = false;
@@ -21,6 +21,7 @@ struct UpdateManifest {
     uint32_t version = 0;
     UpdateArtifact firmware;
     UpdateArtifact deck;
+    UpdateArtifact screen;
     bool has_signature = false;
     std::array<uint8_t, 32> signature{};
 };

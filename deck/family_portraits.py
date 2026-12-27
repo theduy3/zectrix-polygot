@@ -127,7 +127,7 @@ def sleep_screen(victoria):
 def main():
     parser = argparse.ArgumentParser(description='Create private Note 4 portraits and sleep screen.')
     parser.add_argument('--victoria', type=Path, help='Victoria portrait for the sleep screen')
-    parser.add_argument('--grandpa', type=Path, help='Photo containing Grandpa')
+    parser.add_argument('--grandpa', type=Path, help='Mall photo containing Grandpa and Victoria')
     parser.add_argument('--grandma', type=Path, help='Photo containing Grandma')
     parser.add_argument('--group', type=Path, help='Original group photo for FAM03–FAM05')
     args = parser.parse_args()
@@ -136,7 +136,9 @@ def main():
     FAMILY_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     if args.grandpa:
-        portrait(load_photo(args.grandpa), PORTRAITS['FAM01'][1], (218, 240)).save(FAMILY_DIR / 'FAM01.png')
+        grandpa = load_photo(args.grandpa)
+        portrait(grandpa, PORTRAITS['FAM01'][1], (218, 240)).save(FAMILY_DIR / 'FAM01.png')
+        portrait(grandpa, PORTRAITS['victoria-mall'][1], (218, 240)).save(FAMILY_DIR / 'TALK017.png')
     if args.grandma:
         portrait(load_photo(args.grandma), PORTRAITS['FAM02'][1], (218, 240)).save(FAMILY_DIR / 'FAM02.png')
     if args.group:

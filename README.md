@@ -65,7 +65,7 @@ To switch back to the original weekly rotation, rebuild with `deck/build.py` and
 
 ## Add private family portraits
 
-Run the portrait generator with the photos that contain each person. Every input is optional, so one portrait can be refreshed without the others. The crop coordinates are specific to the current photo compositions: Grandpa and Grandma come from the mall Christmas-tree photos, and Victoria's sleep-screen portrait comes from her Christmas cutout PNG with its transparent background preserved (pass the same file as `--victoria`). Pass the original group photo as `--group` when regenerating the uncle, aunt, and Kem crops. The family build opens each day with the portraits, then continues into the regular lesson. Its sleep screen shows a portrait, a device diagram marking the two side buttons with ▲ and ▼, and English, Korean and Vietnamese instructions for holding them together.
+Run the portrait generator with the photos that contain each person. Every input is optional, so one portrait can be refreshed without the others. The crop coordinates are specific to the current photo compositions: Grandpa and Grandma come from the mall Christmas-tree photos, the same Grandpa photo also provides Victoria's Baby-card portrait, and Victoria's sleep-screen portrait comes from her Christmas cutout PNG with its transparent background preserved (pass the cutout as `--victoria`). Pass the original group photo as `--group` when regenerating the uncle, aunt, and Kem crops. The family build opens each day with the portraits, then continues into the regular lesson. Its sleep screen shows a portrait, a device diagram marking the two side buttons with ▲ and ▼, and English, Korean and Vietnamese instructions for holding them together.
 
 ```sh
 uv run --with pillow==13.0.0 python deck/family_portraits.py \
@@ -129,13 +129,49 @@ Publish a signed manifest and copies of the artifacts with:
 python3 deck/make_update_manifest.py \
   --firmware firmware/build-family/monica.bin \
   --deck deck/generated/family/deck.bin \
+  --screen deck/generated/family/sleep-screen.rle \
   --url-prefix http://DELL_SERVER:8000 \
   --key "$MONICA_UPDATE_KEY"
 ```
 
 The output directory is `deck/generated/update/`, which is ignored because it contains the private deck. Serve that directory from the Dell server at the same URL prefix, or copy it there and use nginx/Caddy. For a small local test, `cd deck/generated/update && python3 -m http.server 8000` is enough. Use a new monotonically increasing `--version` for each release; the default is the current Unix time.
 
+### Automatic publication after GitHub merges
+
+The `Firmware` GitHub Actions workflow builds `monica.bin` for each pull request and each push to `main`. The workflow deliberately publishes only firmware: the family deck cannot be built in the public CI job because it contains private portraits and depends on local macOS voices and media caches. The Dell server polls `origin/main` once a minute, waits for the successful workflow run for that exact commit, downloads the public firmware artifact, combines it with the private deck stored outside Git, signs a new manifest, and atomically switches the directory served on the LAN.
+
+The Dell machine needs Python 3, Git, and an authenticated GitHub CLI (`gh auth login`) able to read public workflow artifacts. Its systemd user instance must already be running; the installer enables the update services but does not install those prerequisites.
+
+Install the server-side publisher once on the Dell machine, substituting its LAN address:
+
+```sh
+git clone https://github.com/theduy3/zectrix-polygot.git
+cd zectrix-polygot
+server/install_dell.sh http://192.168.1.180:8000
+```
+
+The installer creates `~/monica-update/update-key` with mode 600. Use that key, rather than a second manually generated key, when entering `update-key` on the Note 4. The service serves `~/monica-update/current` on port 8000, while `~/monica-update/repo` remains a public Git checkout; secrets and private deck data never enter that checkout.
+
+Seed or refresh the private deck input from this Mac, then run the publisher once instead of waiting for the next timer tick:
+
+```sh
+scp deck/generated/family/deck.bin dell-server:monica-update/incoming/deck.bin
+scp deck/generated/family/sleep-screen.rle dell-server:monica-update/incoming/sleep-screen.rle
+ssh dell-server systemctl --user start monica-update-publish.service
+```
+
+The publisher republishes when the GitHub commit, `incoming/deck.bin`, or `incoming/sleep-screen.rle` changes. Useful status commands are:
+
+```sh
+ssh dell-server systemctl --user status monica-update-server.service monica-update-publish.timer
+ssh dell-server journalctl --user -u monica-update-publish.service -n 100 --no-pager
+```
+
+When the sleep screen is drawn, the Note 4 samples its battery and briefly checks the configured Wi-Fi connection. The Wi-Fi logo and battery percentage in the top corners are a snapshot from that moment; the radio disconnects afterward to save power. A missing Wi-Fi logo means the device is not configured or could not join the home network at that time.
+
 To update, hold **Front + Up + Down** together for two seconds. If the Note 4 is asleep, keep holding; the same buttons wake it first, then the two-second update hold starts. The multilingual update screen appears, then the device joins Wi-Fi, downloads the signed manifest, hashes the currently installed firmware and deck, and downloads only artifacts whose SHA-256 differs. A successful update reboots automatically. If the settings, Wi-Fi, server, signature, or checksums fail, a multilingual failure screen appears briefly and normal playback resumes.
+
+The family sleep screen is not built by public CI. Instead, the signed `sleep-screen.rle` artifact is stored in the small `update` partition with its own length and SHA-256 header. Firmware uses that published screen when valid and falls back to its embedded non-family screen otherwise, so routine public firmware updates do not erase Victoria's portrait. Power loss during this small screen write is also safe: the checksum no longer matches and the firmware uses the fallback until the update is repeated.
 
 Firmware writes go to the inactive OTA slot and are not made bootable until all update steps finish. A newly booted OTA image must confirm itself before another update; power loss or a crash on that first boot rolls back to the previous app. There is only one copy of the 14 MB deck, so power loss during the deck write can leave cards temporarily invalid. Re-trigger the update with power connected; the signed deck will be downloaded again.
 

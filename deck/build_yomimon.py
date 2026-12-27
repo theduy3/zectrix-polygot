@@ -92,10 +92,15 @@ def render_custom(card):
     return frame.point(lambda pixel: 255 if pixel >= 160 else 0, mode='1')
 
 
-def render_photo(card, *, captioned=False):
-    if card.word.startswith(('TALK', 'SHAPE')):
+def render_photo(card, *, captioned=False, family=False):
+    if family and card.word == 'TALK017':
+        path = FAMILY_DIR / 'TALK017.png'
+        require(path.is_file(), 'Generate Victoria’s family-deck baby portrait first')
+        with Image.open(path) as source:
+            photo = source.convert('L')
+    elif card.word.startswith(('TALK', 'SHAPE')):
         return render_custom(card)
-    if card.word in FAMILY_LABELS or card.word in CALM_LABELS or card.word in BEDTIME_LABELS:
+    elif card.word in FAMILY_LABELS or card.word in CALM_LABELS or card.word in BEDTIME_LABELS:
         with Image.open(FAMILY_DIR / f'{card.word}.png') as source:
             photo = source.convert('L')
     else:
@@ -192,7 +197,7 @@ def main():
     else:
         PHOTOS.mkdir(parents=True, exist_ok=True)
         with ThreadPoolExecutor(max_workers=5) as workers:
-            images = list(workers.map(lambda card: render_photo(card, captioned=not args.photos_only), cards))
+            images = list(workers.map(lambda card: render_photo(card, captioned=not args.photos_only, family=args.family), cards))
         if args.photos_only:
             previews = output / PREVIEWS.name
             previews.mkdir(exist_ok=True)

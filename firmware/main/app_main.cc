@@ -19,8 +19,10 @@
 #include "hop.h"
 #include "packed_frame.h"
 #include "player.h"
+#include "published_screen.h"
 #include "rtc_pcf8563.h"
 #include "speaker.h"
+#include "status_overlay.h"
 #include "wireless_update.h"
 #include "zectrix_board.h"
 #include "zectrix_board_config.h"
@@ -31,6 +33,7 @@ namespace {
 constexpr char kTag[] = "monica";
 constexpr TickType_t kPoll = pdMS_TO_TICKS(10);
 constexpr auto kDeckSubtype = static_cast<esp_partition_subtype_t>(0x40);
+constexpr auto kUpdateSubtype = static_cast<esp_partition_subtype_t>(0x41);
 extern const uint8_t kSleepScreen[] asm("_binary_sleep_screen_rle_start");
 extern const uint8_t kSleepScreenEnd[] asm("_binary_sleep_screen_rle_end");
 extern const uint8_t kUpdateScreen[] asm("_binary_update_screen_rle_start");
@@ -172,12 +175,16 @@ private:
     bool ShowCaption(Draw draw, Language language, unsigned month);
     void RunWirelessUpdate();
     void MapDeck();
+    void MapPublishedScreen();
 
     ZectrixBoard board_;
     Clock clock_{board_};
     Player player_;
     Deck deck_{nullptr, 0};
     esp_partition_mmap_handle_t deck_mapping_{};
+    esp_partition_mmap_handle_t update_mapping_{};
+    const uint8_t* update_bytes_ = nullptr;
+    size_t update_size_ = 0;
     zectrix_epd_handle_t display_ = nullptr;
     QueueHandle_t display_jobs_ = nullptr;
     QueueHandle_t audio_jobs_ = nullptr;
@@ -199,6 +206,18 @@ void App::MapDeck() {
         deck_ = Deck(static_cast<const uint8_t*>(bytes), partition->size);
     }
     if (!deck_.valid()) ESP_LOGE(kTag, "No valid deck in the deck partition");
+}
+
+void App::MapPublishedScreen() {
+    const auto* partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, kUpdateSubtype, "update");
+    const void* bytes = nullptr;
+    if (partition && esp_partition_mmap(partition, 0, partition->size, ESP_PARTITION_MMAP_DATA,
+                                       &bytes, &update_mapping_) == ESP_OK) {
+        update_bytes_ = static_cast<const uint8_t*>(bytes);
+        update_size_ = partition->size;
+    } else {
+        ESP_LOGW(kTag, "No mappable published-screen partition");
+    }
 }
 
 void App::Dispatch(Effects effects) {
@@ -340,7 +359,23 @@ void App::DisplayLoop() {
                 continue;
             }
             case JobKind::Sleep: {
-                const auto draw = Packed(kSleepScreen, kSleepScreenEnd);
+                esp_err_t draw = ESP_ERR_INVALID_SIZE;
+                const uint8_t* packed = kSleepScreen;
+                size_t packed_size = kSleepScreenEnd - kSleepScreen;
+                PublishedScreen published;
+                if (ParsePublishedScreen(update_bytes_, update_size_, &published)) {
+                    packed = published.data;
+                    packed_size = published.size;
+                }
+                if (UnpackFrame(packed, packed_size, rest_.data(), rest_.size())) {
+                    const bool wifi = wireless_update::CheckWiFi();
+                    const auto power = board_.ReadPowerSnapshot();
+                    const SleepStatus status{wifi, power.battery_valid, power.battery_percent};
+                    DrawSleepStatus(rest_.data(), status);
+                    ESP_LOGI(kTag, "Sleep status: Wi-Fi %s, battery %u%%%s", wifi ? "ready" : "unavailable",
+                        power.battery_percent, power.battery_valid ? "" : " (unreliable)");
+                    draw = Full(rest_.data());
+                }
                 const auto power = zectrix_epd_power_off(display_);
                 success = draw == ESP_OK && power == ESP_OK;
                 ESP_LOGI(kTag, "Sleep screen %s", success ? "drawn" : "failed");
@@ -412,6 +447,7 @@ void App::Run() {
     ESP_ERROR_CHECK(wireless_update::InitConfigStore());
     clock_.InitConsole();
     MapDeck();
+    MapPublishedScreen();
     player_ = Player(deck_.shape());
     zectrix_epd_config_t display_config{};
     zectrix_epd_get_default_config(&display_config);

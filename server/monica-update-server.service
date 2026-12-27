@@ -1,0 +1,13 @@
+[Unit]
+Description=Monica wireless update file server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -m http.server 8000 --bind 0.0.0.0 --directory %h/monica-update/current
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,46 @@
+name: Firmware
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monica-firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zectrix-polygot
+
+      - uses: actions/checkout@v4
+        with:
+          repository: shantanugoel/hearth
+          ref: edd75fd7ea7e9879b141a84aa39ce2c74b6c92bc
+          path: hearth
+
+      - name: Run host tests
+        working-directory: zectrix-polygot
+        run: |
+          cmake -S firmware/host -B firmware/build-host-ci
+          cmake --build firmware/build-host-ci -j2
+          ctest --test-dir firmware/build-host-ci -E generated-deck --output-on-failure
+
+      - name: Build firmware
+        working-directory: zectrix-polygot
+        run: idf.py -C firmware -B "$PWD/firmware/build-ci" -DMONICA_FIRMWARE_ONLY=ON build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: monica-firmware
+          path: zectrix-polygot/firmware/build-ci/monica.bin
+          if-no-files-found: error

@@ -144,8 +144,9 @@ bool ParseUpdateManifest(std::string_view json, UpdateManifest* manifest) {
     if (FindValue(json, "signature", &signature) && !ParseDigest(json, signature, &manifest->signature)) return false;
     manifest->has_signature = FindValue(json, "signature", &signature);
     if (!ParseArtifact(json, "firmware", &manifest->firmware) ||
-        !ParseArtifact(json, "deck", &manifest->deck)) return false;
-    return manifest->firmware.present || manifest->deck.present;
+        !ParseArtifact(json, "deck", &manifest->deck) ||
+        !ParseArtifact(json, "screen", &manifest->screen)) return false;
+    return manifest->firmware.present || manifest->deck.present || manifest->screen.present;
 }
 
 bool CanonicalizeUpdateManifest(const UpdateManifest& manifest, uint8_t* out, size_t capacity, size_t* size) {
@@ -153,7 +154,8 @@ bool CanonicalizeUpdateManifest(const UpdateManifest& manifest, uint8_t* out, si
     CanonicalWriter writer(out, capacity);
     if (!writer.Append("monica-update-v1\nversion=") || !writer.AppendNumber(manifest.version) ||
         !writer.Append("\n") || !CanonicalArtifact(&writer, "firmware", manifest.firmware) ||
-        !CanonicalArtifact(&writer, "deck", manifest.deck)) return false;
+        !CanonicalArtifact(&writer, "deck", manifest.deck) ||
+        !CanonicalArtifact(&writer, "screen", manifest.screen)) return false;
     *size = writer.size();
     return true;
 }

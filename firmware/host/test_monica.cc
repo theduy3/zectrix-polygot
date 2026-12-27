@@ -13,7 +13,9 @@
 #include "hop.h"
 #include "packed_frame.h"
 #include "player.h"
+#include "published_screen.h"
 #include "sha256.h"
+#include "status_overlay.h"
 #include "update_http_url.h"
 #include "update_manifest.h"
 
@@ -895,12 +897,15 @@ void UpdateManifestTest() {
         "deck_url": "http://server/deck.bin",
         "deck_size": 4567,
         "deck_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "signature": "f9edde3394accce1efd113b2b38aff195a6e57df2d790f7e8cc8a2927548a598"
+        "screen_url": "http://server/sleep-screen.rle",
+        "screen_size": 890,
+        "screen_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "signature": "be8cf8120767f1558767dded47d0c07a78aaeb08c4142981be8d0e37b6de8a4f"
     })";
     UpdateManifest manifest;
     CHECK(ParseUpdateManifest(json, &manifest));
     CHECK(manifest.version == 7);
-    CHECK(manifest.firmware.present && manifest.deck.present && manifest.has_signature);
+    CHECK(manifest.firmware.present && manifest.deck.present && manifest.screen.present && manifest.has_signature);
     CHECK(std::strcmp(manifest.firmware.url.data(), "http://server/monica.bin") == 0);
     CHECK(manifest.firmware.size == 1234 && manifest.deck.size == 4567);
     CHECK(DigestEquals(manifest.firmware.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
@@ -912,6 +917,8 @@ void UpdateManifestTest() {
     CHECK(text.find("monica-update-v1\nversion=7\n") == 0);
     CHECK(text.find("firmware.url=http://server/monica.bin\n") != std::string_view::npos);
     CHECK(text.find("deck.sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n") != std::string_view::npos);
+    CHECK(text.find("screen.url=http://server/sleep-screen.rle\n") != std::string_view::npos);
+    CHECK(text.find("screen.sha256=1111111111111111111111111111111111111111111111111111111111111111\n") != std::string_view::npos);
 
     std::array<uint8_t, 32> key{};
     for (size_t i = 0; i < key.size(); ++i) key[i] = static_cast<uint8_t>(i + 1);
@@ -964,6 +971,61 @@ void PackedFrameTest() {
     CHECK(!UnpackFrame(truncated.data(), truncated.size(), small.data(), small.size()));
     const std::array<uint8_t, 2> overrun{{129, 5}};
     CHECK(!UnpackFrame(overrun.data(), overrun.size(), small.data(), small.size()));
+}
+
+
+unsigned InkCount(const std::array<uint8_t, kFrameBytes>& frame, int x0, int y0, int width, int height) {
+    unsigned count = 0;
+    for (int y = y0; y < y0 + height; ++y) {
+        for (int x = x0; x < x0 + width; ++x) {
+            count += !(frame[y * kStride + x / 8] & (0x80 >> (x % 8)));
+        }
+    }
+    return count;
+}
+
+void StatusOverlayTest() {
+    std::array<uint8_t, kFrameBytes> frame;
+    frame.fill(0xff);
+    DrawSleepStatus(frame.data(), {true, true, 87});
+    CHECK(InkCount(frame, 8, 2, 18, 16) > 20);
+    CHECK(InkCount(frame, 300, 2, 90, 16) > 50);
+    CHECK(InkCount(frame, 0, 20, kWidth, kHeight - 20) == 0);
+
+    const auto eighty_seven = frame;
+    DrawSleepStatus(frame.data(), {true, true, 88});
+    CHECK(frame != eighty_seven);
+
+    frame.fill(0xff);
+    DrawSleepStatus(frame.data(), {false, false, 0});
+    CHECK(InkCount(frame, 8, 2, 18, 16) == 0);
+    CHECK(InkCount(frame, 300, 2, 90, 16) > 20);
+    DrawSleepStatus(nullptr, {true, true, 100});
+}
+
+
+void PublishedScreenTest() {
+    const std::array<uint8_t, 5> payload{{1, 2, 3, 4, 5}};
+    Sha256 sha;
+    sha.Update(payload.data(), payload.size());
+    std::array<uint8_t, kPublishedScreenHeaderBytes + payload.size()> stored{};
+    CHECK(WritePublishedScreenHeader(stored.data(), stored.size(), payload.size(), sha.Finish()));
+    std::copy(payload.begin(), payload.end(), stored.begin() + kPublishedScreenHeaderBytes);
+    PublishedScreen screen;
+    CHECK(ParsePublishedScreen(stored.data(), stored.size(), &screen));
+    CHECK(screen.size == payload.size());
+    CHECK(std::equal(payload.begin(), payload.end(), screen.data));
+
+    auto corrupted = stored;
+    corrupted[kPublishedScreenHeaderBytes] ^= 1;
+    CHECK(!ParsePublishedScreen(corrupted.data(), corrupted.size(), &screen));
+    corrupted = stored;
+    corrupted[8] = 0xff;
+    corrupted[9] = 0xff;
+    CHECK(!ParsePublishedScreen(corrupted.data(), corrupted.size(), &screen));
+    CHECK(!ParsePublishedScreen(stored.data(), stored.size() - 1, &screen));
+    stored[0] = 'X';
+    CHECK(!ParsePublishedScreen(stored.data(), stored.size(), &screen));
 }
 
 void ClockSetup() {
@@ -1022,7 +1084,8 @@ int main(int argc, char** argv) {
         {"speech", Speech}, {"hop", Hop}, {"clock", ClockSetup},
         {"update-gesture", UpdateGesture}, {"sha256", Sha256Test},
         {"update-manifest", UpdateManifestTest}, {"http-url", HttpUrlTest},
-        {"packed-frame", PackedFrameTest},
+        {"packed-frame", PackedFrameTest}, {"status-overlay", StatusOverlayTest},
+        {"published-screen", PublishedScreenTest},
     };
     if (argc != 2) return 2;
     for (auto [name, run] : tests) {

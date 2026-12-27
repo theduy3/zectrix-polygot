@@ -24,6 +24,7 @@
 #include "freertos/event_groups.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "published_screen.h"
 #include "sha256.h"
 #include "update_http_url.h"
 #include "update_manifest.h"
@@ -39,6 +40,7 @@ constexpr EventBits_t kFailedBit = 1 << 1;
 constexpr int kConnectRetries = 3;
 constexpr TickType_t kConnectTimeout = pdMS_TO_TICKS(25000);
 constexpr auto kDeckSubtype = static_cast<esp_partition_subtype_t>(0x40);
+constexpr auto kUpdateSubtype = static_cast<esp_partition_subtype_t>(0x41);
 
 struct Config {
     std::array<char, 33> ssid{};
@@ -170,7 +172,7 @@ esp_err_t EnsureNetwork() {
     return ESP_OK;
 }
 
-esp_err_t ConnectWiFi(const Config& config) {
+esp_err_t ConnectWiFi(const Config& config, TickType_t timeout) {
     esp_err_t result = EnsureNetwork();
     if (result != ESP_OK) return result;
     wifi_config_t wifi{};
@@ -179,13 +181,14 @@ esp_err_t ConnectWiFi(const Config& config) {
     wifi.sta.threshold.authmode = config.password[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
     wifi.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     xEventGroupClearBits(network.events, kConnectedBit | kFailedBit);
+    network.retries = 0;
     result = esp_wifi_set_mode(WIFI_MODE_STA);
     if (result == ESP_OK) result = esp_wifi_set_config(WIFI_IF_STA, &wifi);
     if (result == ESP_OK) result = esp_wifi_start();
     if (result != ESP_OK) return result;
     esp_wifi_set_ps(WIFI_PS_NONE);
     const EventBits_t bits = xEventGroupWaitBits(network.events, kConnectedBit | kFailedBit,
-        pdTRUE, pdFALSE, kConnectTimeout);
+        pdTRUE, pdFALSE, timeout);
     return bits & kConnectedBit ? ESP_OK : ESP_FAIL;
 }
 
@@ -364,19 +367,24 @@ esp_err_t DownloadManifest(const char* url, std::array<char, kManifestCapacity>*
     return total ? ESP_OK : ESP_ERR_INVALID_SIZE;
 }
 
-esp_err_t HashPartition(const esp_partition_t* partition, uint32_t size, std::array<uint8_t, 32>* digest) {
-    if (!partition || size > partition->size) return ESP_ERR_INVALID_SIZE;
+esp_err_t HashPartitionRange(const esp_partition_t* partition, uint32_t offset, uint32_t size,
+    std::array<uint8_t, 32>* digest) {
+    if (!partition || size > partition->size || offset > partition->size - size) return ESP_ERR_INVALID_SIZE;
     Sha256 sha;
     static std::array<uint8_t, 2048> chunk{};
-    for (uint32_t offset = 0; offset < size;) {
-        const size_t count = std::min<size_t>(chunk.size(), size - offset);
-        const esp_err_t result = esp_partition_read(partition, offset, chunk.data(), count);
+    for (uint32_t done = 0; done < size;) {
+        const size_t count = std::min<size_t>(chunk.size(), size - done);
+        const esp_err_t result = esp_partition_read(partition, offset + done, chunk.data(), count);
         if (result != ESP_OK) return result;
         sha.Update(chunk.data(), count);
-        offset += count;
+        done += count;
     }
     *digest = sha.Finish();
     return ESP_OK;
+}
+
+esp_err_t HashPartition(const esp_partition_t* partition, uint32_t size, std::array<uint8_t, 32>* digest) {
+    return HashPartitionRange(partition, 0, size, digest);
 }
 
 esp_err_t HashRunningFirmware(std::array<uint8_t, 32>* digest) {
@@ -465,6 +473,42 @@ esp_err_t WriteDeck(const UpdateArtifact& artifact) {
     return ESP_OK;
 }
 
+bool ScreenMatches(const esp_partition_t* partition, const UpdateArtifact& artifact) {
+    if (!partition || artifact.size > kPublishedScreenCapacity ||
+        artifact.size + kPublishedScreenHeaderBytes > partition->size) return false;
+    std::array<uint8_t, kPublishedScreenHeaderBytes> expected{};
+    if (!WritePublishedScreenHeader(expected.data(), expected.size(), artifact.size, artifact.sha256)) return false;
+    std::array<uint8_t, kPublishedScreenHeaderBytes> stored{};
+    if (esp_partition_read(partition, 0, stored.data(), stored.size()) != ESP_OK || stored != expected) return false;
+    std::array<uint8_t, 32> digest{};
+    return HashPartitionRange(partition, kPublishedScreenHeaderBytes, artifact.size, &digest) == ESP_OK &&
+        digest == artifact.sha256;
+}
+
+esp_err_t WriteScreen(const UpdateArtifact& artifact) {
+    const esp_partition_t* partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, kUpdateSubtype, "update");
+    if (!partition) return ESP_ERR_NOT_FOUND;
+    if (artifact.size > kPublishedScreenCapacity ||
+        artifact.size + kPublishedScreenHeaderBytes > partition->size) {
+        ESP_LOGE(kTag, "Sleep screen is %u bytes; update format holds %u", artifact.size,
+            static_cast<unsigned>(kPublishedScreenCapacity));
+        return ESP_ERR_INVALID_SIZE;
+    }
+    ESP_LOGI(kTag, "Erasing the update partition for a %u-byte sleep screen", artifact.size);
+    esp_err_t result = esp_partition_erase_range(partition, 0, partition->size);
+    if (result != ESP_OK) return result;
+    std::array<uint8_t, kPublishedScreenHeaderBytes> header{};
+    if (!WritePublishedScreenHeader(header.data(), header.size(), artifact.size, artifact.sha256)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    result = esp_partition_write(partition, 0, header.data(), header.size());
+    if (result != ESP_OK) return result;
+    DeckWriter writer{partition, kPublishedScreenHeaderBytes};
+    result = DownloadExact(artifact.url.data(), artifact.size, artifact.sha256, WriteDeckChunk, &writer, "sleep screen");
+    if (result != ESP_OK) return result;
+    return ScreenMatches(partition, artifact) ? ESP_OK : ESP_FAIL;
+}
+
 }  // namespace
 
 esp_err_t InitConfigStore() {
@@ -473,6 +517,14 @@ esp_err_t InitConfigStore() {
         if (nvs_flash_erase() == ESP_OK) result = nvs_flash_init();
     }
     return result;
+}
+
+bool CheckWiFi() {
+    Config config;
+    if (!LoadConfig(&config)) return false;
+    const bool connected = ConnectWiFi(config, pdMS_TO_TICKS(8000)) == ESP_OK;
+    DisconnectWiFi();
+    return connected;
 }
 
 bool HandleConsoleCommand(std::string_view line) {
@@ -537,7 +589,7 @@ Status Run() {
         return Status::NotConfigured;
     }
     ESP_LOGI(kTag, "Connecting to Wi-Fi SSID %s", config.ssid.data());
-    if (ConnectWiFi(config) != ESP_OK) {
+    if (ConnectWiFi(config, kConnectTimeout) != ESP_OK) {
         ESP_LOGE(kTag, "Could not connect to Wi-Fi");
         DisconnectWiFi();
         return Status::Failed;
@@ -574,6 +626,15 @@ Status Run() {
         if (!same) {
             result = WriteDeck(manifest.deck);
             changed = changed || result == ESP_OK;
+        }
+    }
+    if (result == ESP_OK && manifest.screen.present) {
+        const esp_partition_t* update = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, kUpdateSubtype, "update");
+        if (!ScreenMatches(update, manifest.screen)) {
+            result = WriteScreen(manifest.screen);
+            changed = changed || result == ESP_OK;
+        } else {
+            ESP_LOGI(kTag, "sleep screen already matches the manifest");
         }
     }
     if (result == ESP_OK && manifest.version != config.installed_version &&

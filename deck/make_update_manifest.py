@@ -7,6 +7,8 @@ import shutil
 import time
 from pathlib import Path
 
+from packbits import unpackbits
+
 ROOT = Path(__file__).resolve().parent.parent
 GENERATED = ROOT / 'deck' / 'generated' / 'update'
 
@@ -47,9 +49,9 @@ def artifact(path, url):
     }
 
 
-def canonical(version, firmware, deck):
+def canonical(version, firmware, deck, screen=None):
     lines = ['monica-update-v1', f'version={version}']
-    for kind, item in (('firmware', firmware), ('deck', deck)):
+    for kind, item in (('firmware', firmware), ('deck', deck), ('screen', screen)):
         if item:
             lines.extend((
                 f'{kind}.url={item["url"]}',
@@ -63,14 +65,15 @@ def main():
     parser = argparse.ArgumentParser(description='Build a signed Monica wireless-update manifest and copy its artifacts.')
     parser.add_argument('--firmware', type=Path, help='monica.bin to publish')
     parser.add_argument('--deck', type=Path, help='deck.bin to publish')
+    parser.add_argument('--screen', type=Path, help='packed sleep-screen.rle to publish into the update partition')
     parser.add_argument('--url-prefix', required=True, help='plain-http URL prefix of the output directory, without a trailing slash')
     parser.add_argument('--key', default=os.environ.get('MONICA_UPDATE_KEY'), help='64-hex-character update HMAC key; may be supplied as MONICA_UPDATE_KEY')
     parser.add_argument('--version', type=int, default=int(time.time()), help='monotonically increasing manifest version (default: current Unix time)')
     parser.add_argument('--output', type=Path, default=GENERATED, help='directory receiving manifest.json and the artifacts')
     args = parser.parse_args()
 
-    if not args.firmware and not args.deck:
-        parser.error('select --firmware, --deck, or both')
+    if not args.firmware and not args.deck and not args.screen:
+        parser.error('select --firmware, --deck, --screen, or a combination')
     if not args.key or len(args.key) != 64:
         parser.error('the update key must be 64 hexadecimal characters')
     try:
@@ -82,13 +85,20 @@ def main():
         parser.error('the URL prefix must be an http:// URL without a trailing slash')
     if args.version < 1 or args.version > 0xffffffff:
         parser.error('the manifest version must be a positive uint32')
+    if args.screen:
+        if args.screen.stat().st_size > 16 * 1024:
+            parser.error('the packed sleep screen exceeds the 16 KiB update format')
+        try:
+            unpackbits(args.screen.read_bytes(), 400 * 300 // 8)
+        except ValueError as error:
+            parser.error(f'invalid packed sleep screen: {error}')
 
     artifacts = {}
-    for kind, path in (('firmware', args.firmware), ('deck', args.deck)):
+    for kind, path in (('firmware', args.firmware), ('deck', args.deck), ('screen', args.screen)):
         if path:
             if not path.is_file():
                 parser.error(f'missing {kind} artifact: {path}')
-            publish_name = 'monica.bin' if kind == 'firmware' else 'deck.bin'
+            publish_name = {'firmware': 'monica.bin', 'deck': 'deck.bin', 'screen': 'sleep-screen.rle'}[kind]
             url = f'{prefix}/{publish_name}'
             if not valid_device_url(url):
                 parser.error(f'{kind} URL is not valid for the Note 4 updater: {url}')
@@ -98,11 +108,12 @@ def main():
 
     firmware = {key: value for key, value in artifacts.get('firmware', {}).items() if key in ('url', 'size', 'sha256')} or None
     deck = {key: value for key, value in artifacts.get('deck', {}).items() if key in ('url', 'size', 'sha256')} or None
-    signed = canonical(args.version, firmware, deck)
+    screen = {key: value for key, value in artifacts.get('screen', {}).items() if key in ('url', 'size', 'sha256')} or None
+    signed = canonical(args.version, firmware, deck, screen)
     signature = hmac.new(key, signed, hashlib.sha256).hexdigest()
 
     manifest = {'version': args.version, 'signature': signature}
-    for kind, item in (('firmware', firmware), ('deck', deck)):
+    for kind, item in (('firmware', firmware), ('deck', deck), ('screen', screen)):
         if item:
             for field in ('url', 'size', 'sha256'):
                 manifest[f'{kind}_{field}'] = item[field]

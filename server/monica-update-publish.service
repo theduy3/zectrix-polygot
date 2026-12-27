@@ -1,0 +1,7 @@
+[Unit]
+Description=Publish Monica firmware after GitHub main advances
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/monica-update/environment
+ExecStart=%h/monica-update/publish_monica_update.sh

@@ -17,7 +17,7 @@ endforeach()
 
 idf_component_register(
     SRCS "app_main.cc" "player.cc" "deck.cc" "hop.cc" "speaker.cc" "clock_setup.cc"
-         "sha256.cc" "update_manifest.cc" "wireless_update.cc" "packed_frame.cc" "update_http_url.cc"
+         "sha256.cc" "update_manifest.cc" "wireless_update.cc" "packed_frame.cc" "update_http_url.cc" "status_overlay.cc" "published_screen.cc"
     INCLUDE_DIRS "."
     EMBED_FILES "${packed_sleep_screen}" "update-screen.rle" "update-failed-screen.rle"
     PRIV_REQUIRES app_update bootloader_support esp_driver_gpio esp_driver_i2s esp_driver_usb_serial_jtag
