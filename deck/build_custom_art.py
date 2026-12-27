@@ -304,6 +304,9 @@ def kid(art, cx, head_y, hr, body_bot=240):
 # TALK cards: core toddler words and signs
 # ---------------------------------------------------------------------------
 
+# TALK001-012 and TALK017-026 are now composed from OpenMoji artwork by
+# deck/build_talk_openmoji.py; the draw functions below remain as documentation of
+# the original designs and are still used for the four family faces.
 TALK_LABELS = {
     'TALK001': 'hello', 'TALK002': 'bye-bye', 'TALK003': 'yes', 'TALK004': 'no',
     'TALK005': 'thank you', 'TALK006': 'please', 'TALK007': 'more', 'TALK008': 'all done',
@@ -729,7 +732,12 @@ SHAPES = {
     'SHAPE016': shape_oval_vertical,
 }
 
-CARDS = dict(sorted({**SHAPES, **TALK}.items()))
+# Gesture and word cards moved to OpenMoji line art (deck/build_talk_openmoji.py);
+# only the family faces keep the hand-drawn silhouette style so they stay
+# visually consistent as a set.
+OPENMOJI_IDS = set(TALK) - {'TALK013', 'TALK014', 'TALK015', 'TALK016'}
+TALK_DRAWN = {card_id: draw for card_id, draw in TALK.items() if card_id not in OPENMOJI_IDS}
+CARDS = dict(sorted({**SHAPES, **TALK_DRAWN}.items()))
 
 
 # ---------------------------------------------------------------------------
