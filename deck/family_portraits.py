@@ -21,8 +21,6 @@ FAMILY_LABELS = {
 # several people out of a single group photo; those coordinates are specific to
 # the original family group composition.
 PORTRAITS = {
-    # Victoria laughing with Grandpa in front of the mall Christmas tree.
-    'sleep-screen': ('victoria', (.310, .120, .680, .600)),
     # Mall Christmas tree photos.
     'FAM01': ('grandpa', (.452, .545, .695, .765)),
     'FAM02': ('grandma', (.478, .640, .665, .805)),
@@ -48,10 +46,12 @@ def portrait(image, bounds, size, gamma_factor=1.15):
     return gamma(ImageOps.autocontrast(fitted, cutoff=1), gamma_factor)
 
 
-def load_photo(path):
+def load_photo(path, preserve_alpha=False):
     with Image.open(path) as source:
         image = ImageOps.exif_transpose(source)
         if image.mode == 'RGBA':
+            if preserve_alpha:
+                return image
             # Transparent cutouts composite onto white before grayscale conversion.
             background = Image.new('RGB', image.size, (255, 255, 255))
             background.paste(image, (0, 0), image)
@@ -62,66 +62,40 @@ def load_photo(path):
 def sleep_screen(victoria):
     panel = Image.new('RGB', (WIDTH, HEIGHT), (255, 255, 255))
 
-    # Victoria's cutout keeps its transparent silhouette; transparent pixels
+    # Use the complete Christmas artwork without cropping. Transparent pixels
     # composite onto the white panel, never onto a black background.
-    box = tuple(round(fraction * extent) for fraction, extent in zip(PORTRAITS['sleep-screen'][1], victoria.size * 2))
-    cutout = victoria.crop(box) if victoria.mode == 'RGBA' else None
-    if cutout is None:
-        fitted = portrait(victoria, PORTRAITS['sleep-screen'][1], (128, 168))
-        panel.paste(fitted.convert('RGB'), (16, 42))
-    else:
-        max_height, max_width = 168, 140
-        scale = min(max_width / cutout.width, max_height / cutout.height)
-        size = (round(cutout.width * scale), round(cutout.height * scale))
-        cutout = cutout.resize(size, Image.Resampling.LANCZOS)
-        # Composite the cutout over white, then deepen midtones for 1-bit dithering.
+    max_width, max_height = 232, 252
+    scale = min(max_width / victoria.width, max_height / victoria.height)
+    size = (round(victoria.width * scale), round(victoria.height * scale))
+    artwork = victoria.resize(size, Image.Resampling.LANCZOS)
+    if artwork.mode == 'RGBA':
         white = Image.new('RGB', size, (255, 255, 255))
-        white.paste(cutout, (0, 0), cutout)
-        grayscale = gamma(ImageOps.autocontrast(white.convert('L'), cutoff=1), 1.15)
-        panel.paste(grayscale.convert('RGB'), (16 + (140 - size[0]) // 2, 42))
+        white.paste(artwork, (0, 0), artwork)
+        artwork = white
+    grayscale = gamma(ImageOps.autocontrast(artwork.convert('L'), cutoff=1), 1.15)
+    panel.paste(grayscale.convert('RGB'), (8, (HEIGHT - size[1]) // 2))
 
     draw = ImageDraw.Draw(panel)
-    draw.text((200, 20), 'Sleeping', font=caption_font(0, 25), fill=0, anchor='mm')
-
-    # Device diagram: the side buttons sit on the right edge, marked ▲ and ▼.
-    left, top = 232, 46
-    body_w, body_h = 118, 150
-    draw.rounded_rectangle([left, top, left + body_w, top + body_h], radius=10, outline=0, width=2)
-    screen_inset = 12
-    sx0, sy0 = left + screen_inset, top + screen_inset + 4
-    sx1, sy1 = left + body_w - screen_inset, top + body_h - screen_inset - 4
-    draw.rectangle([sx0, sy0, sx1, sy1], outline=0, width=1)
-    # Sleeping moon in the device screen.
-    mcx, mcy, mr = (sx0 + sx1) // 2, (sy0 + sy1) // 2 - 8, 20
-    draw.ellipse([mcx - mr, mcy - mr, mcx + mr, mcy + mr], fill=0)
-    draw.ellipse([mcx - mr + 10, mcy - mr - 6, mcx + mr + 10, mcy + mr - 6], fill=255)
-    for star_x, star_y in ((sx0 + 14, sy0 + 14), (sx1 - 18, sy0 + 22), (sx0 + 20, sy1 - 30)):
-        draw.line([(star_x - 4, star_y), (star_x + 4, star_y)], fill=0, width=2)
-        draw.line([(star_x, star_y - 4), (star_x, star_y + 4)], fill=0, width=2)
-    button_w, button_h, button_gap = 12, 30, 12
-    bx0 = left + body_w - 2
-    for index, triangle in enumerate((-1, 1)):
-        by0 = top + 44 + index * (button_h + button_gap)
-        draw.rounded_rectangle([bx0, by0, bx0 + button_w, by0 + button_h], radius=3, fill=0)
-        cx, cy = bx0 + button_w // 2, by0 + button_h // 2
-        half, height = 4, 4
-        if triangle < 0:
-            draw.polygon([(cx - half, cy + 3), (cx + half, cy + 3), (cx, cy - height)], fill=255)
-        else:
-            draw.polygon([(cx - half, cy - 3), (cx + half, cy - 3), (cx, cy + height)], fill=255)
-    arrow_y = top + 44 + button_h + button_gap // 2
-    draw.text((left + body_w // 2, top + body_h + 16), 'hold', font=caption_font(0, 15), fill=0, anchor='mm')
-
-    # Wake instructions in all three languages, one line each.
+    right = WIDTH - 8
+    draw.text((right, 8), 'Sleeping', font=caption_font(0, 21), fill=0, anchor='ra')
     lines = [
-        (0, 230, 'Hold ▲ + ▼ together to wake'),
-        (1, 257, '▲와 ▼를 같이 길게 누르세요'),
-        (2, 284, 'Nhấn giữ ▲ và ▼ cùng lúc'),
+        (0, 42, 'Hold ▲ + ▼'),
+        (0, 64, 'together to wake'),
+        (1, 92, '▲와 ▼를 같이'),
+        (1, 114, '길게 누르세요'),
+        (2, 142, 'Nhấn giữ ▲ và ▼'),
+        (2, 164, 'cùng lúc'),
     ]
     for language, y, line in lines:
-        face = caption_font(language, 21)
-        assert draw.textlength(line, font=face) <= 392, line
-        draw.text((200, y), line, font=face, anchor='mm', fill=0)
+        face = caption_font(language, 16)
+        assert draw.textlength(line, font=face) <= 142, line
+        draw.text((right, y), line, font=face, anchor='ra', fill=0)
+
+    # Motion streaks lead into a bold arrow aimed at the physical side buttons.
+    for x, y in ((252, 176), (264, 164), (272, 186)):
+        draw.line([(x, y), (x + 18, y + 18)], fill=0, width=2)
+    draw.line([(286, 198), (368, 264)], fill=0, width=5)
+    draw.polygon([(386, 280), (360, 272), (374, 256)], fill=0)
     return panel.convert('1')
 
 def main():
@@ -146,7 +120,7 @@ def main():
         for code, bounds in GROUP_CROPS.items():
             portrait(group, bounds, (218, 240)).save(FAMILY_DIR / f'{code}.png')
     if args.victoria:
-        screen = sleep_screen(load_photo(args.victoria))
+        screen = sleep_screen(load_photo(args.victoria, preserve_alpha=True))
         screen.save(FAMILY_DIR / 'sleep-screen.png')
         const_sleep = screen.tobytes()
         (FAMILY_DIR / 'sleep-screen.bin').write_bytes(const_sleep)

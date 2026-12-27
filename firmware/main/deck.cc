@@ -31,9 +31,10 @@ Deck::Deck(const uint8_t* data, size_t size) {
         // MON4 holds the total record count as one little-endian word before the records.
         records_offset += kWordBytes;
         if (size < records_offset) return;
-        if (Read32(data + kMagicBytes) != yomimon_schedule::kTotalCards) return;
-        shape = DeckShape::Yomimon();
-        records = yomimon_schedule::kTotalCards;
+        const auto* schedule = FindYomimonSchedule(Read32(data + kMagicBytes));
+        if (!schedule) return;
+        shape = DeckShape::Yomimon(*schedule);
+        records = schedule->total_cards;
     } else if (!weekly_captioned && std::memcmp(data, "MON1", kMagicBytes) != 0) {
         return;
     }

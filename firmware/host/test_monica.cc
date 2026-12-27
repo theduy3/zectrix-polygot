@@ -20,7 +20,7 @@
 #include "update_manifest.h"
 
 using namespace monica;
-using namespace monica::yomimon_schedule;
+using namespace monica::public_yomimon_schedule;
 
 #define CHECK(...) do {     if (!(__VA_ARGS__)) {         std::cerr << __LINE__ << ": " << #__VA_ARGS__ << '\n';         std::exit(1);     } } while (false)
 
@@ -738,6 +738,20 @@ void Mon4Wire() {
     Put32(wrong_count, 4, total + 1);
     CHECK(!Deck(wrong_count.data(), wrong_count.size()).valid());
 
+    constexpr unsigned family_total = family_yomimon_schedule::kTotalCards;
+    constexpr size_t family_header = 8 + family_total * 16;
+    std::vector<uint8_t> family_bytes(family_header);
+    std::copy_n("MON4", 4, family_bytes.begin());
+    Put32(family_bytes, 4, family_total);
+    const Deck family_deck(family_bytes.data(), family_bytes.size());
+    CHECK(family_deck.valid());
+    const auto family_shape = family_deck.shape();
+    CHECK(family_shape.CardCount(0, 0, 1) == family_yomimon_schedule::kLessonCounts[0][0][0]);
+    CHECK(!family_shape.Contains({0, 0, family_yomimon_schedule::kLessonCounts[0][0][0]}, 1));
+    CHECK(family_shape.Contains({0, 0, family_yomimon_schedule::kLessonCounts[0][0][0]}, 2));
+    CHECK(family_shape.Index({0, 0, family_yomimon_schedule::kLessonCounts[0][0][0]}, 2) ==
+        family_yomimon_schedule::kLessonOffsets[1][0][0]);
+
     auto mon2 = bytes;
     std::copy_n("MON2", 4, mon2.begin());
     CHECK(!Deck(mon2.data(), mon2.size()).valid());
@@ -989,7 +1003,7 @@ void StatusOverlayTest() {
     frame.fill(0xff);
     DrawSleepStatus(frame.data(), {true, true, 87});
     CHECK(InkCount(frame, 8, 2, 18, 16) > 20);
-    CHECK(InkCount(frame, 300, 2, 90, 16) > 50);
+    CHECK(InkCount(frame, 34, 2, 78, 16) > 50);
     CHECK(InkCount(frame, 0, 20, kWidth, kHeight - 20) == 0);
 
     const auto eighty_seven = frame;
@@ -999,7 +1013,7 @@ void StatusOverlayTest() {
     frame.fill(0xff);
     DrawSleepStatus(frame.data(), {false, false, 0});
     CHECK(InkCount(frame, 8, 2, 18, 16) == 0);
-    CHECK(InkCount(frame, 300, 2, 90, 16) > 20);
+    CHECK(InkCount(frame, 34, 2, 78, 16) > 20);
     DrawSleepStatus(nullptr, {true, true, 100});
 }
 

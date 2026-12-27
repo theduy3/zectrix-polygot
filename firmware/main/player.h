@@ -23,15 +23,41 @@ constexpr int EpochDay(int year, int month, int day) {
     return days;
 }
 
-namespace yomimon_schedule {
 // The curriculum unlocks one month every 28 days, starting on Monday 2026-12-28.
-constexpr unsigned kMonthDays = 28;
-#ifdef MONICA_FAMILY_DECK
-#include "family_schedule.inc"
-#else
+constexpr unsigned kYomimonMonthDays = 28;
+namespace public_yomimon_schedule {
 #include "yomimon_schedule.inc"
-#endif
-}  // namespace yomimon_schedule
+}  // namespace public_yomimon_schedule
+namespace family_yomimon_schedule {
+#include "family_schedule.inc"
+}  // namespace family_yomimon_schedule
+
+struct YomimonSchedule {
+    unsigned months;
+    unsigned total_cards;
+    const unsigned (*counts)[kWeekdays][kDailyCatalogTopics];
+    const unsigned (*offsets)[kWeekdays][kDailyCatalogTopics];
+};
+
+constexpr YomimonSchedule kPublicYomimonSchedule{
+    public_yomimon_schedule::kMonths,
+    public_yomimon_schedule::kTotalCards,
+    public_yomimon_schedule::kLessonCounts,
+    public_yomimon_schedule::kLessonOffsets,
+};
+constexpr YomimonSchedule kFamilyYomimonSchedule{
+    family_yomimon_schedule::kMonths,
+    family_yomimon_schedule::kTotalCards,
+    family_yomimon_schedule::kLessonCounts,
+    family_yomimon_schedule::kLessonOffsets,
+};
+static_assert(kPublicYomimonSchedule.months == kFamilyYomimonSchedule.months);
+
+inline const YomimonSchedule* FindYomimonSchedule(unsigned total_cards) {
+    if (total_cards == kPublicYomimonSchedule.total_cards) return &kPublicYomimonSchedule;
+    if (total_cards == kFamilyYomimonSchedule.total_cards) return &kFamilyYomimonSchedule;
+    return nullptr;
+}
 
 constexpr int kCurriculumStartDay = EpochDay(2026, 12, 28);
 
@@ -62,18 +88,19 @@ struct Card {
 class DeckShape {
 public:
     DeckShape() = default;
-    static DeckShape Yomimon() { return DeckShape(true); }
+    static DeckShape Yomimon() { return Yomimon(kPublicYomimonSchedule); }
+    static DeckShape Yomimon(const YomimonSchedule& schedule) { return DeckShape(schedule); }
 
-    bool IsYomimon() const { return yomimon_; }
+    bool IsYomimon() const { return schedule_ != nullptr; }
     unsigned DayCount() const { return kWeekdays; }
-    unsigned TopicCount() const { return yomimon_ ? kDailyCatalogTopics : kTopics; }
+    unsigned TopicCount() const { return IsYomimon() ? kDailyCatalogTopics : kTopics; }
     unsigned CardCount(unsigned day, unsigned topic, unsigned month) const;
     bool Contains(Card card, unsigned month) const;
     unsigned Index(Card card, unsigned month) const;
 
 private:
-    explicit DeckShape(bool yomimon) : yomimon_(yomimon) {}
-    bool yomimon_ = false;
+    explicit DeckShape(const YomimonSchedule& schedule) : schedule_(&schedule) {}
+    const YomimonSchedule* schedule_ = nullptr;
 };
 
 struct Draw {

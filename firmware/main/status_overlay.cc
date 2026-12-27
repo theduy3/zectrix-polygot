@@ -8,9 +8,9 @@
 namespace monica {
 namespace {
 constexpr int kWifiX = 8, kWifiY = 2;
-constexpr int kBatteryX = 300, kBatteryY = 4;
+constexpr int kBatteryX = 34, kBatteryY = 4;
 constexpr int kBatteryWidth = 22, kBatteryHeight = 12;
-constexpr int kTextX = 330, kTextY = 2;
+constexpr int kTextX = 64, kTextY = 2;
 constexpr int kScale = 2;
 
 constexpr std::array<const char*, 16> kWifi{{

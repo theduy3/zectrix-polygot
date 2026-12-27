@@ -11,32 +11,32 @@ constexpr Millis kNavigationHold = 900;
 constexpr Millis kCardWindow = 10000;
 constexpr Millis kAfterSpeech = 1500;
 
-unsigned ClampMonth(unsigned month) {
+unsigned ClampMonth(unsigned month, unsigned months) {
     if (month < 1) return 1;
-    if (month > yomimon_schedule::kMonths) return yomimon_schedule::kMonths;
+    if (month > months) return months;
     return month;
 }
 
 // The generated tables must tile the flattened NOTE4 record order exactly once:
 // month by month, Monday through Sunday, three lesson slots per day.
-constexpr bool ScheduleTiles() {
-    using namespace yomimon_schedule;
-    if (kMonths < 1 || kTotalCards < 1) return false;
+constexpr bool ScheduleTiles(const YomimonSchedule& schedule) {
+    if (schedule.months < 1 || schedule.total_cards < 1) return false;
     unsigned offset = 0;
-    for (unsigned month = 0; month < kMonths; ++month) {
+    for (unsigned month = 0; month < schedule.months; ++month) {
         for (unsigned day = 0; day < kWeekdays; ++day) {
             for (unsigned topic = 0; topic < kDailyCatalogTopics; ++topic) {
-                const unsigned count = kLessonCounts[month][day][topic];
-                if (kLessonOffsets[month][day][topic] != offset) return false;
+                const unsigned count = schedule.counts[month][day][topic];
+                if (schedule.offsets[month][day][topic] != offset) return false;
                 if (month == 0 && count == 0) return false;
                 offset += count;
-                if (offset > kTotalCards) return false;
+                if (offset > schedule.total_cards) return false;
             }
         }
     }
-    return offset == kTotalCards;
+    return offset == schedule.total_cards;
 }
-static_assert(ScheduleTiles(), "yomimon_schedule.inc must tile kTotalCards without gaps");
+static_assert(ScheduleTiles(kPublicYomimonSchedule), "public yomimon schedule must tile without gaps");
+static_assert(ScheduleTiles(kFamilyYomimonSchedule), "family yomimon schedule must tile without gaps");
 }  // namespace
 
 Date Date::FromYmd(int year, int month, int day) {
@@ -53,16 +53,16 @@ Date Date::FromYmd(int year, int month, int day) {
 unsigned Date::unlock_month() const {
     if (!valid() || days_ < kCurriculumStartDay) return 1;
     const unsigned elapsed = static_cast<unsigned>(days_ - kCurriculumStartDay);
-    return ClampMonth(elapsed / yomimon_schedule::kMonthDays + 1);
+    return ClampMonth(elapsed / kYomimonMonthDays + 1, kPublicYomimonSchedule.months);
 }
 
 unsigned DeckShape::CardCount(unsigned day, unsigned topic, unsigned month) const {
-    if (!yomimon_) return kCards;
+    if (!schedule_) return kCards;
     if (day >= kWeekdays || topic >= kDailyCatalogTopics) return 0;
-    const unsigned active = ClampMonth(month);
+    const unsigned active = ClampMonth(month, schedule_->months);
     unsigned count = 0;
     for (unsigned m = 0; m < active; ++m) {
-        count += yomimon_schedule::kLessonCounts[m][day][topic];
+        count += schedule_->counts[m][day][topic];
     }
     return count;
 }
@@ -73,17 +73,17 @@ bool DeckShape::Contains(Card card, unsigned month) const {
 }
 
 unsigned DeckShape::Index(Card card, unsigned month) const {
-    if (!yomimon_) return card.Index();
-    const unsigned active = ClampMonth(month);
+    if (!schedule_) return card.Index();
+    const unsigned active = ClampMonth(month, schedule_->months);
     unsigned position = card.card;
     for (unsigned m = 0; m < active; ++m) {
-        const unsigned count = yomimon_schedule::kLessonCounts[m][card.day][card.topic];
+        const unsigned count = schedule_->counts[m][card.day][card.topic];
         if (position < count) {
-            return yomimon_schedule::kLessonOffsets[m][card.day][card.topic] + position;
+            return schedule_->offsets[m][card.day][card.topic] + position;
         }
         position -= count;
     }
-    return yomimon_schedule::kTotalCards;
+    return schedule_->total_cards;
 }
 
 bool WakeChord::Sample(Millis now, Buttons buttons) {

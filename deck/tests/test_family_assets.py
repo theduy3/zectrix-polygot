@@ -8,7 +8,11 @@ from PIL import Image
 
 import build_yomimon
 import family_portraits
+from bedtime_cards import BEDTIME_LABELS
+from build_yomimon import family_curriculum
+from calming_cards import CALM_LABELS
 from family_portraits import FAMILY_LABELS, PORTRAITS
+from generate_yomimon_schedule import main as generate_schedule
 from validate import Card
 
 
@@ -28,6 +32,16 @@ class FamilyAssetTests(unittest.TestCase):
             for name in ('FAM01.png', 'TALK017.png'):
                 with Image.open(root / 'out' / name) as generated:
                     self.assertEqual(generated.size, (218, 240))
+
+    def test_committed_family_schedule_matches_generator(self):
+        labels = dict(FAMILY_LABELS)
+        labels.update(CALM_LABELS)
+        labels.update(BEDTIME_LABELS)
+        with TemporaryDirectory() as temporary:
+            generated = Path(temporary) / 'family_schedule.inc'
+            generate_schedule(generated, curriculum=family_curriculum(labels))
+            committed = Path(__file__).resolve().parents[2] / 'firmware/main/family_schedule.inc'
+            self.assertEqual(committed.read_bytes(), generated.read_bytes())
 
     def test_family_baby_card_requires_and_uses_victoria_portrait(self):
         card = Card('TALK017', '', ('Baby', '아가', 'em bé'))

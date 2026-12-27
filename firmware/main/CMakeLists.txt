@@ -25,7 +25,3 @@ idf_component_register(
                   nvs_flash zectrix_board zectrix_epd
 )
 target_compile_features(${COMPONENT_LIB} PRIVATE cxx_std_17)
-if(MONICA_FAMILY_DECK)
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE MONICA_FAMILY_DECK)
-    target_include_directories(${COMPONENT_LIB} PRIVATE "${family_assets}")
-endif()
